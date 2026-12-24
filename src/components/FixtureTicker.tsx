@@ -1,0 +1,374 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { ArrowUpDown } from 'lucide-react';
+import { getAverageDifficulty } from '@/engine/rules';
+import { getFdrClasses } from '@/lib/fplVisuals';
+import { ClubCrestImg } from '@/components/FplAssets';
+import type { ClubProjectionsResult } from '@/engine/projections';
+import type {
+  FplElement,
+  FplTeam,
+  PlayerFixturePill,
+  ResolvedGameweek,
+} from '@/types/fpl';
+
+type TickerMode = 'overall' | 'attack' | 'defense' | 'xg_cs';
+
+interface FixtureTickerProps {
+  teams: FplTeam[];
+  gwData: ResolvedGameweek;
+  startGw: number;
+  endGw: number;
+  elementsById: Map<number, FplElement>;
+  fixtureIndex: Map<number, Map<number, PlayerFixturePill[]>>;
+  clubProjections: ClubProjectionsResult;
+}
+
+export function FixtureTicker({
+  teams,
+  gwData,
+  startGw,
+  endGw,
+  elementsById,
+  fixtureIndex,
+  clubProjections,
+}: FixtureTickerProps) {
+  const [mode, setMode] = useState<TickerMode>('overall');
+  const [onlyMyClubs, setOnlyMyClubs] = useState(false);
+  const [sortBy, setSortBy] = useState<'metric' | 'name'>('metric');
+  const [sortAsc, setSortAsc] = useState(true);
+
+  const gwCols = useMemo(() => {
+    const arr: number[] = [];
+    for (let g = startGw; g <= endGw; g++) arr.push(g);
+    return arr;
+  }, [startGw, endGw]);
+
+  const squadCountByTeam = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const id of gwData.squadIds) {
+      const el = elementsById.get(id);
+      if (el) map.set(el.team, (map.get(el.team) ?? 0) + 1);
+    }
+    return map;
+  }, [gwData.squadIds, elementsById]);
+
+  const rows = useMemo(() => {
+    const list = teams
+      .filter((t) => !onlyMyClubs || (squadCountByTeam.get(t.id) ?? 0) > 0)
+      .map((t) => {
+        const projByGw = clubProjections.byTeamGw.get(t.id);
+        let attFdrSum = 0;
+        let defFdrSum = 0;
+        let xgSum = 0;
+        let csSum = 0;
+        let fxCount = 0;
+
+        for (const gw of gwCols) {
+          const ms = projByGw?.get(gw) ?? [];
+          for (const m of ms) {
+            attFdrSum += m.attackFdr;
+            defFdrSum += m.defenseFdr;
+            xgSum += m.projectedGoalsFor;
+            csSum += m.cleanSheetProb;
+            fxCount += 1;
+          }
+        }
+
+        const avgOverall = getAverageDifficulty(t.id, startGw, endGw, fixtureIndex);
+        const avgAtt = fxCount > 0 ? attFdrSum / fxCount : 99;
+        const avgDef = fxCount > 0 ? defFdrSum / fxCount : 99;
+        const avgCs = fxCount > 0 ? (csSum / fxCount) * 100 : 0;
+
+        return {
+          team: t,
+          owned: squadCountByTeam.get(t.id) ?? 0,
+          avgOverall,
+          avgAtt,
+          avgDef,
+          xgTotal: xgSum,
+          avgCs,
+        };
+      });
+
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === 'name') {
+        cmp = a.team.name.localeCompare(b.team.name);
+      } else if (mode === 'overall') {
+        cmp = a.avgOverall - b.avgOverall;
+      } else if (mode === 'attack') {
+        cmp = a.avgAtt - b.avgAtt;
+      } else if (mode === 'defense') {
+        cmp = a.avgDef - b.avgDef;
+      } else {
+        // xG & CS%: default highest xG first
+        cmp = b.xgTotal - a.xgTotal;
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+    return list;
+  }, [
+    teams,
+    onlyMyClubs,
+    squadCountByTeam,
+    clubProjections,
+    gwCols,
+    startGw,
+    endGw,
+    fixtureIndex,
+    sortBy,
+    sortAsc,
+    mode,
+  ]);
+
+  const metricHeader =
+    mode === 'overall'
+      ? 'Avg FDR'
+      : mode === 'attack'
+        ? 'Att FDR'
+        : mode === 'defense'
+          ? 'Def FDR'
+          : 'Total xG';
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5">
+            {(
+              [
+                { id: 'overall', label: 'Overall FDR' },
+                { id: 'attack', label: 'Attack FDR' },
+                { id: 'defense', label: 'Defense FDR' },
+                { id: 'xg_cs', label: 'xG & CS%' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setMode(opt.id);
+                  setSortBy('metric');
+                  setSortAsc(true);
+                }}
+                className={[
+                  'rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                  mode === opt.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                ].join(' ')}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={onlyMyClubs}
+              onChange={(e) => setOnlyMyClubs(e.target.checked)}
+              className="accent-emerald-600"
+            />
+            My Squad Clubs Only
+          </label>
+        </div>
+
+        <div className="flex items-center gap-1 text-[10px] font-semibold">
+          <span className="mr-1 text-[var(--text-muted)] font-normal">
+            {mode === 'xg_cs' ? 'Poisson Model ·' : 'FDR:'}
+          </span>
+          {mode === 'xg_cs' ? (
+            <span className="text-[var(--text-secondary)] font-normal">
+              xG For &amp; CS Prob
+            </span>
+          ) : (
+            [1, 2, 3, 4, 5].map((d) => (
+              <span
+                key={d}
+                className={`inline-flex h-4 w-5 items-center justify-center rounded border ${getFdrClasses(d)}`}
+              >
+                {d}
+              </span>
+            ))
+          )}
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px] border-collapse text-xs">
+            <thead className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (sortBy === 'name') setSortAsc((a) => !a);
+                      else {
+                        setSortBy('name');
+                        setSortAsc(true);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Club
+                    <ArrowUpDown className="h-3 w-3 opacity-50" />
+                  </button>
+                </th>
+                <th className="px-2 py-2 text-center font-medium">Own</th>
+                <th className="px-2 py-2 text-center font-medium">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (sortBy === 'metric') setSortAsc((a) => !a);
+                      else {
+                        setSortBy('metric');
+                        setSortAsc(true);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {metricHeader}
+                    <ArrowUpDown className="h-3 w-3 opacity-50" />
+                  </button>
+                </th>
+                {mode === 'xg_cs' ? (
+                  <th className="px-2 py-2 text-center font-medium">Avg CS%</th>
+                ) : null}
+                {gwCols.map((g) => (
+                  <th key={g} className="px-1.5 py-2 text-center font-medium tabular-nums">
+                    GW {g}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-hairline)]">
+              {rows.map(({ team, owned, avgOverall, avgAtt, avgDef, xgTotal, avgCs }) => {
+                const projByGw = clubProjections.byTeamGw.get(team.id);
+                const summaryVal =
+                  mode === 'overall'
+                    ? avgOverall >= 99 ? '—' : avgOverall.toFixed(2)
+                    : mode === 'attack'
+                      ? avgAtt >= 99 ? '—' : avgAtt.toFixed(2)
+                      : mode === 'defense'
+                        ? avgDef >= 99 ? '—' : avgDef.toFixed(2)
+                        : xgTotal.toFixed(1);
+
+                return (
+                  <tr
+                    key={team.id}
+                    className={
+                      owned > 0
+                        ? 'bg-emerald-500/[0.04] hover:bg-emerald-500/[0.08]'
+                        : 'hover:bg-[var(--bg-subtle)]/60'
+                    }
+                  >
+                    <td className="px-3 py-1.5 font-medium text-[var(--text-primary)] whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        <ClubCrestImg teamCode={team.code} teamShort={team.short_name} size={20} />
+                        <span>{team.name}</span>
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                          {team.short_name}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5 text-center tabular-nums">
+                      {owned > 0 ? (
+                        <span
+                          className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            owned >= 3
+                              ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
+                              : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                          }`}
+                        >
+                          {owned}/3
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-[var(--text-muted)]">—</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5 text-center font-mono text-[11px] font-semibold tabular-nums text-[var(--text-primary)]">
+                      {summaryVal}
+                    </td>
+                    {mode === 'xg_cs' ? (
+                      <td className="px-2 py-1.5 text-center font-mono text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {avgCs.toFixed(0)}%
+                      </td>
+                    ) : null}
+                    {gwCols.map((g) => {
+                      const matches = projByGw?.get(g) ?? [];
+                      if (matches.length === 0) {
+                        return (
+                          <td key={g} className="px-1 py-1 text-center">
+                            <div className="mx-auto flex h-8 w-full min-w-[66px] items-center justify-center rounded border border-zinc-500/40 bg-zinc-500/15 text-[10px] font-semibold text-[var(--text-muted)]">
+                              BGW
+                            </div>
+                          </td>
+                        );
+                      }
+
+                      if (mode === 'xg_cs') {
+                        return (
+                          <td key={g} className="px-1 py-1 text-center">
+                            <div className="flex flex-col gap-0.5">
+                              {matches.slice(0, 2).map((m) => (
+                                <div
+                                  key={m.fixtureId}
+                                  className={`mx-auto flex w-full min-w-[74px] flex-col items-center justify-center rounded border px-1 py-0.5 text-[9px] leading-tight tabular-nums ${
+                                    m.cleanSheetProb >= 0.35 || m.projectedGoalsFor >= 1.85
+                                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-200'
+                                      : m.projectedGoalsFor <= 1.0 && m.cleanSheetProb <= 0.2
+                                        ? 'border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-200'
+                                        : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  <span className="font-bold">
+                                    {m.opponentShort} ({m.isHome ? 'H' : 'A'})
+                                  </span>
+                                  <span className="text-[8.5px] opacity-90">
+                                    xG {m.projectedGoalsFor.toFixed(1)} · CS {Math.round(m.cleanSheetProb * 100)}%
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        );
+                      }
+
+                      return (
+                        <td key={g} className="px-1 py-1 text-center">
+                          <div className="flex flex-col gap-0.5">
+                            {matches.slice(0, 2).map((m) => {
+                              const diff =
+                                mode === 'attack'
+                                  ? m.attackFdr
+                                  : mode === 'defense'
+                                    ? m.defenseFdr
+                                    : m.difficulty;
+                              return (
+                                <div
+                                  key={m.fixtureId}
+                                  className={`mx-auto flex ${matches.length > 1 ? 'h-4 text-[8.5px]' : 'h-8 text-[10px]'} w-full min-w-[66px] items-center justify-center rounded border font-bold tracking-tight ${getFdrClasses(diff)}`}
+                                  title={`GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · xG ${m.projectedGoalsFor.toFixed(2)} · xGA ${m.projectedGoalsAgainst.toFixed(2)} · CS ${Math.round(m.cleanSheetProb * 100)}%`}
+                                >
+                                  {m.opponentShort} ({m.isHome ? 'H' : 'A'})
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
