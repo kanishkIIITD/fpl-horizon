@@ -34,7 +34,11 @@ import { TransferMarket } from '@/components/TransferMarket';
 import { TransferLog } from '@/components/TransferLog';
 import { Watchlist } from '@/components/Watchlist';
 import { OverridesModal } from '@/components/OverridesModal';
-import { PlayerDetailDrawer } from '@/components/PlayerDetailDrawer';
+import { ComparePlansModal } from '@/components/ComparePlansModal';
+import {
+  PlayerDetailDrawer,
+  type DrawerOwnedContext,
+} from '@/components/PlayerDetailDrawer';
 import type {
   FplBootstrapPayload,
   FplElement,
@@ -54,12 +58,23 @@ export function PlannerApp() {
   const [loadingEntry, setLoadingEntry] = useState(false);
   const [autoPicking, setAutoPicking] = useState(false);
   const [marketDrawerOpen, setMarketDrawerOpen] = useState(false);
-  const [marketSeed, setMarketSeed] = useState<{ query: string; nonce: number }>({
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [swapSourcePlayerId, setSwapSourcePlayerId] = useState<number | null>(null);
+  const [marketSeed, setMarketSeed] = useState<{
+    query: string;
+    clubId: number | 'all';
+    nonce: number;
+  }>({
     query: '',
+    clubId: 'all',
     nonce: 0,
   });
   const [heroInput, setHeroInput] = useState('');
-  const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
+  const [toast, setToast] = useState<{
+    msg: string;
+    kind: 'ok' | 'err';
+    canUndo?: boolean;
+  } | null>(null);
 
   const hasHydrated = usePlannerStore((s) => s.hasHydrated);
   const plans = usePlannerStore((s) => s.plans);
@@ -74,6 +89,7 @@ export function PlannerApp() {
   const pendingTransferOutId = usePlannerStore((s) => s.pendingTransferOutId);
   const overridesOpen = usePlannerStore((s) => s.overridesOpen);
   const templateSnapshot = usePlannerStore((s) => s.templateSnapshot);
+  const undoSnapshot = usePlannerStore((s) => s.undoSnapshot);
 
   const setActiveGw = usePlannerStore((s) => s.setActiveGw);
   const setMainView = usePlannerStore((s) => s.setMainView);
@@ -106,16 +122,49 @@ export function PlannerApp() {
   const setMinutesOverride = usePlannerStore((s) => s.setMinutesOverride);
   const setOptimizerPrefs = usePlannerStore((s) => s.setOptimizerPrefs);
   const applyOptimizerOption = usePlannerStore((s) => s.applyOptimizerOption);
+  const undoLastMutation = usePlannerStore((s) => s.undoLastMutation);
 
-  const showToast = useCallback((msg: string, kind: 'ok' | 'err') => {
-    setToast({ msg, kind });
-  }, []);
+  const showToast = useCallback(
+    (msg: string, kind: 'ok' | 'err', canUndo = false) => {
+      setToast({ msg, kind, canUndo });
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    const label = undoLastMutation();
+    if (label) {
+      setSwapSourcePlayerId(null);
+      showToast(`Undid: ${label}`, 'ok', false);
+    }
+  }, [undoLastMutation, showToast]);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.canUndo ? 5000 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Global Ctrl+Z / Cmd+Z undo shortcut when not typing in an input
+  useEffect(() => {
+    if (!undoSnapshot) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      const isEditable =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        (e.target as HTMLElement | null)?.isContentEditable;
+      if (isEditable) return;
+      e.preventDefault();
+      handleUndo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undoSnapshot, handleUndo]);
 
   useEffect(() => {
     usePlannerStore.persist.rehydrate();
@@ -294,7 +343,19 @@ export function PlannerApp() {
     (playerName: string) => {
       cancelTransferOut();
       setRightTab('market');
-      setMarketSeed((s) => ({ query: playerName, nonce: s.nonce + 1 }));
+      setMarketSeed((s) => ({ query: playerName, clubId: 'all', nonce: s.nonce + 1 }));
+      if (!showDockedSidebar) {
+        setMarketDrawerOpen(true);
+      }
+    },
+    [cancelTransferOut, setRightTab, showDockedSidebar]
+  );
+
+  const handleSelectClub = useCallback(
+    (teamId: number) => {
+      cancelTransferOut();
+      setRightTab('market');
+      setMarketSeed((s) => ({ query: '', clubId: teamId, nonce: s.nonce + 1 }));
       if (!showDockedSidebar) {
         setMarketDrawerOpen(true);
       }
@@ -311,7 +372,8 @@ export function PlannerApp() {
         if (!res.ok) throw new Error(body.error || `Failed to load Team ID ${entryId}`);
         const payload = body as HydratedManagerPayload;
         setMarketDrawerOpen(false);
-        setMarketSeed((s) => ({ query: '', nonce: s.nonce + 1 }));
+        setSwapSourcePlayerId(null);
+        setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1 }));
         loadBaselineAsPlan(payload);
         showToast(`Loaded ${payload.teamName} (${payload.freeTransfers} FT reconstructed).`, 'ok');
       } catch (err) {
@@ -329,7 +391,8 @@ export function PlannerApp() {
       return;
     }
     setMarketDrawerOpen(false);
-    setMarketSeed((s) => ({ query: '', nonce: s.nonce + 1 }));
+    setSwapSourcePlayerId(null);
+    setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1 }));
     loadBaselineAsPlan(buildDemoBaseline(bootstrap), 'Demo Template XI');
     showToast('Loaded live £100.0m Demo Template XI.', 'ok');
   }, [bootstrap, loadBaselineAsPlan, showToast]);
@@ -349,7 +412,8 @@ export function PlannerApp() {
         params.forkName
           ? `Forked draft "${params.forkName}".`
           : `Applied "${params.option.label}" to active plan.`,
-        'ok'
+        'ok',
+        !params.forkName
       );
     },
     [timeline, applyOptimizerOption, showToast]
@@ -404,7 +468,8 @@ export function PlannerApp() {
         opt.gainXPts > 0.05
           ? `Optimal XI applied · +${opt.gainXPts.toFixed(1)} xPts`
           : 'Already optimal XI & captaincy',
-        'ok'
+        'ok',
+        opt.gainXPts > 0.05
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Auto-Pick XI failed.', 'err');
@@ -465,6 +530,51 @@ export function PlannerApp() {
   }
 
   const inspectedEl = inspectPlayerId ? elementsById.get(inspectPlayerId) ?? null : null;
+  const inspectedResolved =
+    inspectedEl && currentGwData ? currentGwData.players[inspectedEl.id] : undefined;
+  const inspectedOwnedContext: DrawerOwnedContext | undefined =
+    inspectedEl && inspectedResolved && currentGwData
+      ? {
+          sellingPriceTenths: inspectedResolved.sellingPriceTenths,
+          bankTenths: currentGwData.bankTenths,
+          isStarter: inspectedResolved.isStarter,
+          isCaptain: inspectedResolved.isCaptain,
+          isViceCaptain: inspectedResolved.isViceCaptain,
+          benchIndex: inspectedResolved.benchIndex,
+          onTransferOut: () => {
+            setInspectPlayerId(null);
+            setSwapSourcePlayerId(null);
+            handleStartTransferOut(inspectedEl.id);
+          },
+          onStartSwap: () => {
+            setInspectPlayerId(null);
+            setSwapSourcePlayerId(inspectedEl.id);
+            setMainView('pitch');
+            setMobileTab('squad');
+          },
+          onMoveBench: (dir) =>
+            moveBenchOutfield(
+              currentGwData.gw,
+              inspectedEl.id,
+              dir,
+              currentGwData.benchIds.slice(1)
+            ),
+          onSetCaptain: () => {
+            setCaptain(currentGwData.gw, inspectedEl.id);
+            showToast(`Captain set to ${inspectedEl.web_name}`, 'ok', true);
+          },
+          onSetViceCaptain: () => {
+            setViceCaptain(currentGwData.gw, inspectedEl.id);
+            showToast(`Vice-Captain set to ${inspectedEl.web_name}`, 'ok', true);
+          },
+          onAdjustSellingPrice: (nextTenths) =>
+            setOverrideSellingPrice(inspectedEl.id, nextTenths),
+          onOpenOverrides: () => {
+            setInspectPlayerId(null);
+            setOverridesOpen(true);
+          },
+        }
+      : undefined;
 
   const sidebarContent = activePlan && currentGwData ? (
     <>
@@ -584,11 +694,15 @@ export function PlannerApp() {
             pendingTransferOutId={pendingTransferOutId}
             watchlistIds={activePlan.watchlistIds}
             initialQuery={marketSeed.query}
+            initialClubId={marketSeed.clubId}
             onCancelTransferOut={cancelTransferOut}
             onInspectPlayer={setInspectPlayerId}
             onTransferIn={(outId, inId) => {
+              const outName = elementsById.get(outId)?.web_name ?? '';
+              const inName = elementsById.get(inId)?.web_name ?? '';
               addTransfer(currentGwData.gw, outId, inId);
               setMarketDrawerOpen(false);
+              showToast(`${outName} → ${inName}`, 'ok', true);
             }}
             onToggleWatchlist={toggleWatchlist}
           />
@@ -608,8 +722,10 @@ export function PlannerApp() {
         onLoadDemo={handleLoadDemo}
         onPlanContextChange={() => {
           setMarketDrawerOpen(false);
-          setMarketSeed((s) => ({ query: '', nonce: s.nonce + 1 }));
+          setSwapSourcePlayerId(null);
+          setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1 }));
         }}
+        onComparePlans={() => setCompareOpen(true)}
         onFeedback={showToast}
       />
 
@@ -617,10 +733,10 @@ export function PlannerApp() {
         <div
           role="status"
           className={[
-            'fixed bottom-4 right-4 z-50 flex max-w-sm items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-2xl',
+            'fixed bottom-4 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-2xl',
             toast.kind === 'ok'
-              ? 'border-emerald-500/40 bg-[var(--bg-surface)] text-emerald-600 dark:text-emerald-300'
-              : 'border-rose-500/40 bg-[var(--bg-surface)] text-rose-600 dark:text-rose-300',
+              ? 'border-emerald-500/40 bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-300'
+              : 'border-rose-500/40 bg-[var(--bg-surface)] text-rose-700 dark:text-rose-300',
           ].join(' ')}
         >
           {toast.kind === 'ok' ? (
@@ -628,7 +744,17 @@ export function PlannerApp() {
           ) : (
             <AlertCircle className="h-4 w-4 shrink-0" />
           )}
-          <span>{toast.msg}</span>
+          <span className="truncate">{toast.msg}</span>
+          {toast.canUndo && undoSnapshot ? (
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="ml-1 shrink-0 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+              title="Undo (Ctrl+Z)"
+            >
+              Undo
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -801,23 +927,20 @@ export function PlannerApp() {
                   excludedSet={excludedSet}
                   minutesOverrides={prefs.minutesOverrides}
                   selectedPlayerId={selectedPlayerId}
+                  swapSourcePlayerId={swapSourcePlayerId}
                   pendingTransferOutId={pendingTransferOutId}
-                  hasOverlayOpen={inspectPlayerId !== null || overridesOpen || marketDrawerOpen}
-                  onSelectPlayer={setSelectedPlayerId}
-                  onInspectPlayer={setInspectPlayerId}
-                  onStartTransferOut={handleStartTransferOut}
-                  onSwapPlayers={(a, b) => swapLineupPlayers(currentGwData.gw, a, b)}
-                  onMoveBench={(id, dir) =>
-                    moveBenchOutfield(
-                      currentGwData.gw,
-                      id,
-                      dir,
-                      currentGwData.benchIds.slice(1)
-                    )
+                  hasOverlayOpen={
+                    inspectPlayerId !== null ||
+                    overridesOpen ||
+                    marketDrawerOpen ||
+                    compareOpen
                   }
-                  onSetCaptain={(id) => setCaptain(currentGwData.gw, id)}
-                  onSetViceCaptain={(id) => setViceCaptain(currentGwData.gw, id)}
-                  onEditPrice={() => setOverridesOpen(true)}
+                  onInspectPlayer={setInspectPlayerId}
+                  onSwapPlayers={(a, b) => {
+                    swapLineupPlayers(currentGwData.gw, a, b);
+                    showToast('Players swapped', 'ok', true);
+                  }}
+                  onCancelSwapMode={() => setSwapSourcePlayerId(null)}
                 />
               ) : mainView === 'list' ? (
                 <ListView
@@ -842,6 +965,7 @@ export function PlannerApp() {
                   elementsById={elementsById}
                   fixtureIndex={fixtureIndex}
                   clubProjections={horizonProjections.clubProjections}
+                  onSelectClub={handleSelectClub}
                 />
               ) : mainView === 'captaincy' ? (
                 <CaptaincyView
@@ -976,13 +1100,29 @@ export function PlannerApp() {
             templateStat={
               inspectedEl ? templateSnapshot?.players[inspectedEl.id] : undefined
             }
+            isWatched={
+              inspectedEl ? activePlan.watchlistIds.includes(inspectedEl.id) : false
+            }
             isLocked={inspectedEl ? lockedSet.has(inspectedEl.id) : false}
             isExcluded={inspectedEl ? excludedSet.has(inspectedEl.id) : false}
             minutesOverride={inspectedEl ? prefs.minutesOverrides[inspectedEl.id] : undefined}
+            ownedContext={inspectedOwnedContext}
             onClose={() => setInspectPlayerId(null)}
+            onToggleWatchlist={toggleWatchlist}
             onToggleLock={toggleLockPlayer}
             onToggleExclude={toggleExcludePlayer}
             onSetMinutesOverride={setMinutesOverride}
+          />
+
+          <ComparePlansModal
+            open={compareOpen}
+            plans={plans}
+            activePlanId={activePlanId}
+            elementsById={elementsById}
+            teamsById={teamsById}
+            fixtures={fixturesData.fixtures}
+            playerXPts={horizonProjections.playerXPts}
+            onClose={() => setCompareOpen(false)}
           />
         </>
       )}

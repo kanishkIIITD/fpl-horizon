@@ -59,6 +59,14 @@ export interface ExtendedSavedPlan extends SavedPlan {
   optimizerPrefs?: OptimizerPrefs;
 }
 
+export interface UndoSnapshot {
+  planId: string;
+  label: string;
+  mutationsByGw: Record<number, GameweekMutations>;
+  activeGw: number | null;
+  createdAt: number;
+}
+
 function emptyOverrides(): ManualOverrides {
   return {
     sellingPriceByPlayerId: {},
@@ -149,11 +157,16 @@ export interface PlannerStoreState {
   pendingTransferOutId: number | null;
   overridesOpen: boolean;
   templateSnapshot: TemplateSnapshot | null;
+  undoSnapshot: UndoSnapshot | null;
 
   // Hydration & Theme
   setHasHydrated: (v: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
+
+  // Undo
+  undoLastMutation: () => string | null;
+  clearUndo: () => void;
 
   // Navigation & Selection
   setActiveGw: (gw: number) => void;
@@ -295,8 +308,38 @@ export const usePlannerStore = create<PlannerStoreState>()(
       pendingTransferOutId: null,
       overridesOpen: false,
       templateSnapshot: null,
+      undoSnapshot: null,
 
       setHasHydrated: (v) => set({ hasHydrated: v }),
+
+      clearUndo: () => set({ undoSnapshot: null }),
+
+      undoLastMutation: () => {
+        const snap = get().undoSnapshot;
+        if (!snap) return null;
+        const planExists = get().plans.some((p) => p.id === snap.planId);
+        if (!planExists) {
+          set({ undoSnapshot: null });
+          return null;
+        }
+        set((state) => ({
+          plans: state.plans.map((p) =>
+            p.id === snap.planId
+              ? {
+                  ...p,
+                  mutationsByGw: JSON.parse(JSON.stringify(snap.mutationsByGw)),
+                  updatedAt: Date.now(),
+                }
+              : p
+          ),
+          activePlanId: snap.planId,
+          activeGw: snap.activeGw ?? state.activeGw,
+          undoSnapshot: null,
+          selectedPlayerId: null,
+          pendingTransferOutId: null,
+        }));
+        return snap.label;
+      },
 
       setTheme: (theme) => {
         applyThemeToDom(theme);
@@ -390,6 +433,7 @@ export const usePlannerStore = create<PlannerStoreState>()(
             selectedPlayerId: null,
             inspectPlayerId: null,
             pendingTransferOutId: null,
+            undoSnapshot: null,
             recentTeams: nextRecents,
             mobileTab: 'squad',
             mainView: 'pitch',
@@ -406,6 +450,7 @@ export const usePlannerStore = create<PlannerStoreState>()(
             selectedPlayerId: null,
             inspectPlayerId: null,
             pendingTransferOutId: null,
+            undoSnapshot: null,
           };
         }),
 
@@ -479,6 +524,7 @@ export const usePlannerStore = create<PlannerStoreState>()(
             selectedPlayerId: null,
             inspectPlayerId: null,
             pendingTransferOutId: null,
+            undoSnapshot: null,
           };
         }),
 
@@ -536,20 +582,33 @@ export const usePlannerStore = create<PlannerStoreState>()(
         ),
 
       addTransfer: (gw, outPlayerId, inPlayerId) =>
-        set((state) => ({
-          ...updateActivePlan(state, (plan) =>
-            updateGwMutations(plan, gw, (mut) => ({
-              ...mut,
-              transfers: [
-                ...mut.transfers,
-                { id: createId('tr'), outPlayerId, inPlayerId },
-              ],
-            }))
-          ),
-          pendingTransferOutId: null,
-          selectedPlayerId: null,
-          mobileTab: 'squad',
-        })),
+        set((state) => {
+          const active = state.plans.find((p) => p.id === state.activePlanId);
+          const undoSnapshot: UndoSnapshot | null = active
+            ? {
+                planId: active.id,
+                label: 'Transfer added',
+                mutationsByGw: JSON.parse(JSON.stringify(active.mutationsByGw)),
+                activeGw: state.activeGw,
+                createdAt: Date.now(),
+              }
+            : null;
+          return {
+            ...updateActivePlan(state, (plan) =>
+              updateGwMutations(plan, gw, (mut) => ({
+                ...mut,
+                transfers: [
+                  ...mut.transfers,
+                  { id: createId('tr'), outPlayerId, inPlayerId },
+                ],
+              }))
+            ),
+            pendingTransferOutId: null,
+            selectedPlayerId: null,
+            mobileTab: 'squad',
+            undoSnapshot,
+          };
+        }),
 
       removeTransfer: (gw, transferId) =>
         set((state) =>
@@ -562,18 +621,31 @@ export const usePlannerStore = create<PlannerStoreState>()(
         ),
 
       swapLineupPlayers: (gw, idA, idB) =>
-        set((state) => ({
-          ...updateActivePlan(state, (plan) =>
-            updateGwMutations(plan, gw, (mut) => ({
-              ...mut,
-              swaps: [
-                ...(mut.swaps ?? []),
-                { id: createId('sw'), starterId: idA, benchId: idB },
-              ],
-            }))
-          ),
-          selectedPlayerId: null,
-        })),
+        set((state) => {
+          const active = state.plans.find((p) => p.id === state.activePlanId);
+          const undoSnapshot: UndoSnapshot | null = active
+            ? {
+                planId: active.id,
+                label: 'Lineup swap',
+                mutationsByGw: JSON.parse(JSON.stringify(active.mutationsByGw)),
+                activeGw: state.activeGw,
+                createdAt: Date.now(),
+              }
+            : null;
+          return {
+            ...updateActivePlan(state, (plan) =>
+              updateGwMutations(plan, gw, (mut) => ({
+                ...mut,
+                swaps: [
+                  ...(mut.swaps ?? []),
+                  { id: createId('sw'), starterId: idA, benchId: idB },
+                ],
+              }))
+            ),
+            selectedPlayerId: null,
+            undoSnapshot,
+          };
+        }),
 
       moveBenchOutfield: (gw, playerId, direction, currentOutfieldOrder) =>
         set((state) =>
@@ -593,24 +665,50 @@ export const usePlannerStore = create<PlannerStoreState>()(
         ),
 
       setCaptain: (gw, playerId) =>
-        set((state) =>
-          updateActivePlan(state, (plan) =>
-            updateGwMutations(plan, gw, (mut) => ({
-              ...mut,
-              captainId: playerId,
-            }))
-          )
-        ),
+        set((state) => {
+          const active = state.plans.find((p) => p.id === state.activePlanId);
+          const undoSnapshot: UndoSnapshot | null = active
+            ? {
+                planId: active.id,
+                label: 'Captain changed',
+                mutationsByGw: JSON.parse(JSON.stringify(active.mutationsByGw)),
+                activeGw: state.activeGw,
+                createdAt: Date.now(),
+              }
+            : null;
+          return {
+            ...updateActivePlan(state, (plan) =>
+              updateGwMutations(plan, gw, (mut) => ({
+                ...mut,
+                captainId: playerId,
+              }))
+            ),
+            undoSnapshot,
+          };
+        }),
 
       setViceCaptain: (gw, playerId) =>
-        set((state) =>
-          updateActivePlan(state, (plan) =>
-            updateGwMutations(plan, gw, (mut) => ({
-              ...mut,
-              viceCaptainId: playerId,
-            }))
-          )
-        ),
+        set((state) => {
+          const active = state.plans.find((p) => p.id === state.activePlanId);
+          const undoSnapshot: UndoSnapshot | null = active
+            ? {
+                planId: active.id,
+                label: 'Vice-Captain changed',
+                mutationsByGw: JSON.parse(JSON.stringify(active.mutationsByGw)),
+                activeGw: state.activeGw,
+                createdAt: Date.now(),
+              }
+            : null;
+          return {
+            ...updateActivePlan(state, (plan) =>
+              updateGwMutations(plan, gw, (mut) => ({
+                ...mut,
+                viceCaptainId: playerId,
+              }))
+            ),
+            undoSnapshot,
+          };
+        }),
 
       toggleChip: (gw, chip) =>
         set((state) =>
@@ -804,6 +902,7 @@ export const usePlannerStore = create<PlannerStoreState>()(
           let targetPlan: ExtendedSavedPlan;
           let nextPlans = [...state.plans];
           let nextActiveId = source.id;
+          let undoSnapshot: UndoSnapshot | null = null;
 
           if (forkName) {
             const now = Date.now();
@@ -817,6 +916,13 @@ export const usePlannerStore = create<PlannerStoreState>()(
             nextPlans = [targetPlan, ...nextPlans];
             nextActiveId = targetPlan.id;
           } else {
+            undoSnapshot = {
+              planId: source.id,
+              label: mode === 'lineup' ? 'Auto-Pick XI' : 'Optimizer apply',
+              mutationsByGw: JSON.parse(JSON.stringify(source.mutationsByGw)),
+              activeGw: state.activeGw,
+              createdAt: Date.now(),
+            };
             targetPlan = {
               ...source,
               mutationsByGw: { ...source.mutationsByGw },
@@ -954,6 +1060,7 @@ export const usePlannerStore = create<PlannerStoreState>()(
             mobileTab: 'squad',
             selectedPlayerId: null,
             pendingTransferOutId: null,
+            undoSnapshot: forkName ? null : undoSnapshot,
           };
         }),
     }),

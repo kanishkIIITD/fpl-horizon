@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ArrowUpDown } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, ChevronUp } from 'lucide-react';
 import { getAverageDifficulty } from '@/engine/rules';
 import { getFdrClasses } from '@/lib/fplVisuals';
 import { ClubCrestImg } from '@/components/FplAssets';
@@ -14,6 +14,7 @@ import type {
 } from '@/types/fpl';
 
 type TickerMode = 'overall' | 'attack' | 'defense' | 'xg_cs';
+type SortKey = 'name' | 'metric' | 'avgCs';
 
 interface FixtureTickerProps {
   teams: FplTeam[];
@@ -23,6 +24,16 @@ interface FixtureTickerProps {
   elementsById: Map<number, FplElement>;
   fixtureIndex: Map<number, Map<number, PlayerFixturePill[]>>;
   clubProjections: ClubProjectionsResult;
+  onSelectClub?: (teamId: number) => void;
+}
+
+function SortIcon({ active, asc }: { active: boolean; asc: boolean }) {
+  if (!active) return <ArrowUpDown className="h-3 w-3 opacity-45" />;
+  return asc ? (
+    <ChevronUp className="h-3.5 w-3.5 text-emerald-500" />
+  ) : (
+    <ChevronDown className="h-3.5 w-3.5 text-emerald-500" />
+  );
 }
 
 export function FixtureTicker({
@@ -33,10 +44,11 @@ export function FixtureTicker({
   elementsById,
   fixtureIndex,
   clubProjections,
+  onSelectClub,
 }: FixtureTickerProps) {
   const [mode, setMode] = useState<TickerMode>('overall');
   const [onlyMyClubs, setOnlyMyClubs] = useState(false);
-  const [sortBy, setSortBy] = useState<'metric' | 'name'>('metric');
+  const [sortBy, setSortBy] = useState<SortKey>('metric');
   const [sortAsc, setSortAsc] = useState(true);
 
   const gwCols = useMemo(() => {
@@ -96,6 +108,8 @@ export function FixtureTicker({
       let cmp = 0;
       if (sortBy === 'name') {
         cmp = a.team.name.localeCompare(b.team.name);
+      } else if (sortBy === 'avgCs') {
+        cmp = a.avgCs - b.avgCs;
       } else if (mode === 'overall') {
         cmp = a.avgOverall - b.avgOverall;
       } else if (mode === 'attack') {
@@ -103,8 +117,7 @@ export function FixtureTicker({
       } else if (mode === 'defense') {
         cmp = a.avgDef - b.avgDef;
       } else {
-        // xG & CS%: default highest xG first
-        cmp = b.xgTotal - a.xgTotal;
+        cmp = a.xgTotal - b.xgTotal;
       }
       return sortAsc ? cmp : -cmp;
     });
@@ -122,6 +135,14 @@ export function FixtureTicker({
     sortAsc,
     mode,
   ]);
+
+  const toggleSort = (key: SortKey, defaultAsc: boolean) => {
+    if (sortBy === key) setSortAsc((a) => !a);
+    else {
+      setSortBy(key);
+      setSortAsc(defaultAsc);
+    }
+  };
 
   const metricHeader =
     mode === 'overall'
@@ -151,7 +172,7 @@ export function FixtureTicker({
                 onClick={() => {
                   setMode(opt.id);
                   setSortBy('metric');
-                  setSortAsc(true);
+                  setSortAsc(opt.id !== 'xg_cs');
                 }}
                 className={[
                   'rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
@@ -178,7 +199,7 @@ export function FixtureTicker({
 
         <div className="flex items-center gap-1 text-[10px] font-semibold">
           <span className="mr-1 text-[var(--text-muted)] font-normal">
-            {mode === 'xg_cs' ? 'Poisson Model ·' : 'FDR:'}
+            {mode === 'xg_cs' ? 'Click club to filter Market ·' : 'Click club to filter · FDR:'}
           </span>
           {mode === 'xg_cs' ? (
             <span className="text-[var(--text-secondary)] font-normal">
@@ -205,38 +226,39 @@ export function FixtureTicker({
                 <th className="px-3 py-2 text-left font-medium">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (sortBy === 'name') setSortAsc((a) => !a);
-                      else {
-                        setSortBy('name');
-                        setSortAsc(true);
-                      }
-                    }}
+                    onClick={() => toggleSort('name', true)}
                     className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     Club
-                    <ArrowUpDown className="h-3 w-3 opacity-50" />
+                    <SortIcon active={sortBy === 'name'} asc={sortAsc} />
                   </button>
                 </th>
                 <th className="px-2 py-2 text-center font-medium">Own</th>
                 <th className="px-2 py-2 text-center font-medium">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (sortBy === 'metric') setSortAsc((a) => !a);
-                      else {
-                        setSortBy('metric');
-                        setSortAsc(true);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
+                    onClick={() => toggleSort('metric', mode !== 'xg_cs')}
+                    className={`inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer ${
+                      sortBy === 'metric' ? 'text-[var(--text-primary)] font-semibold' : ''
+                    }`}
                   >
                     {metricHeader}
-                    <ArrowUpDown className="h-3 w-3 opacity-50" />
+                    <SortIcon active={sortBy === 'metric'} asc={sortAsc} />
                   </button>
                 </th>
                 {mode === 'xg_cs' ? (
-                  <th className="px-2 py-2 text-center font-medium">Avg CS%</th>
+                  <th className="px-2 py-2 text-center font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('avgCs', false)}
+                      className={`inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer ${
+                        sortBy === 'avgCs' ? 'text-[var(--text-primary)] font-semibold' : ''
+                      }`}
+                    >
+                      Avg CS%
+                      <SortIcon active={sortBy === 'avgCs'} asc={sortAsc} />
+                    </button>
+                  </th>
                 ) : null}
                 {gwCols.map((g) => (
                   <th key={g} className="px-1.5 py-2 text-center font-medium tabular-nums">
@@ -260,16 +282,19 @@ export function FixtureTicker({
                 return (
                   <tr
                     key={team.id}
-                    className={
+                    onClick={() => onSelectClub?.(team.id)}
+                    title={onSelectClub ? `Filter Transfer Market to ${team.name}` : undefined}
+                    className={[
+                      onSelectClub ? 'cursor-pointer' : '',
                       owned > 0
-                        ? 'bg-emerald-500/[0.04] hover:bg-emerald-500/[0.08]'
-                        : 'hover:bg-[var(--bg-subtle)]/60'
-                    }
+                        ? 'bg-emerald-500/[0.04] hover:bg-emerald-500/[0.10]'
+                        : 'hover:bg-[var(--bg-subtle)]/70',
+                    ].join(' ')}
                   >
                     <td className="px-3 py-1.5 font-medium text-[var(--text-primary)] whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         <ClubCrestImg teamCode={team.code} teamShort={team.short_name} size={20} />
-                        <span>{team.name}</span>
+                        <span className="group-hover:text-emerald-500">{team.name}</span>
                         <span className="font-mono text-[10px] text-[var(--text-muted)]">
                           {team.short_name}
                         </span>
@@ -280,8 +305,8 @@ export function FixtureTicker({
                         <span
                           className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                             owned >= 3
-                              ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
-                              : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                              ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                           }`}
                         >
                           {owned}/3
@@ -294,7 +319,7 @@ export function FixtureTicker({
                       {summaryVal}
                     </td>
                     {mode === 'xg_cs' ? (
-                      <td className="px-2 py-1.5 text-center font-mono text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      <td className="px-2 py-1.5 text-center font-mono text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                         {avgCs.toFixed(0)}%
                       </td>
                     ) : null}
@@ -319,9 +344,9 @@ export function FixtureTicker({
                                   key={m.fixtureId}
                                   className={`mx-auto flex w-full min-w-[74px] flex-col items-center justify-center rounded border px-1 py-0.5 text-[9px] leading-tight tabular-nums ${
                                     m.cleanSheetProb >= 0.35 || m.projectedGoalsFor >= 1.85
-                                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-200'
+                                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
                                       : m.projectedGoalsFor <= 1.0 && m.cleanSheetProb <= 0.2
-                                        ? 'border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-200'
+                                        ? 'border-rose-500/45 bg-rose-500/12 text-rose-800 dark:text-rose-200'
                                         : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                                   }`}
                                 >

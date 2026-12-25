@@ -167,13 +167,24 @@ export function TemplateView({
               Stratified sampling ~120–140 managers across {loadingTier.toUpperCase()}…
             </span>
           ) : templateSnapshot ? (
-            templateSnapshot.isSampled ? (
+            templateSnapshot.exact && templateSnapshot.tier !== 'overall' ? (
               <span>
-                Sampled <strong className="text-[var(--text-primary)]">{templateSnapshot.sampleSize}</strong> managers across{' '}
+                <strong className="text-emerald-700 dark:text-emerald-400">Exact</strong> ·{' '}
                 <strong className="text-[var(--text-primary)]">
-                  Top {templateSnapshot.tier.toUpperCase()}
+                  {templateSnapshot.sampleSize.toLocaleString()}
                 </strong>{' '}
-                · GW{templateSnapshot.gw}
+                managers · Top {templateSnapshot.tier.toUpperCase()} · GW{templateSnapshot.gw}
+              </span>
+            ) : templateSnapshot.isSampled ? (
+              <span>
+                Sampled{' '}
+                <strong className="text-[var(--text-primary)]">
+                  {templateSnapshot.sampleSize.toLocaleString()}
+                </strong>
+                {templateSnapshot.marginOfError
+                  ? ` · ±${templateSnapshot.marginOfError.toFixed(1)}%`
+                  : ''}{' '}
+                · Top {templateSnapshot.tier.toUpperCase()} · GW{templateSnapshot.gw}
               </span>
             ) : (
               <span>
@@ -209,7 +220,10 @@ export function TemplateView({
           <div className="overflow-hidden rounded-2xl border border-[var(--border-hairline)] shadow-[0_12px_36px_rgba(0,0,0,0.22)]">
             <div className="flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs">
               <span className="font-bold text-[var(--text-primary)]">
-                Top {templateSnapshot.tier.toUpperCase()} Template Squad (Top EO per Position)
+                {templateSnapshot.tier === 'overall'
+                  ? 'Overall'
+                  : `Top ${templateSnapshot.tier.toUpperCase()}`}{' '}
+                Template Squad (Top EO per Position)
               </span>
               <div className="flex items-center gap-3 text-[10px] font-medium text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1">

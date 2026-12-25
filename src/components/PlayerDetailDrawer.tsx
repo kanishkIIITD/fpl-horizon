@@ -1,7 +1,23 @@
 'use client';
 
 import { useEffect } from 'react';
-import { Ban, Lock, RotateCcw, TrendingDown, TrendingUp, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  Ban,
+  Crown,
+  Edit3,
+  Lock,
+  Minus,
+  Plus,
+  Repeat2,
+  RotateCcw,
+  Star,
+  TrendingDown,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import { formatMoney, POSITION_SHORT } from '@/engine/constants';
 import { getStatusMeta } from '@/lib/fplVisuals';
 import { ClubCrestImg, PlayerPhotoImg } from '@/components/FplAssets';
@@ -12,16 +28,35 @@ import type {
   TemplatePlayerStat,
 } from '@/types/fpl';
 
+export interface DrawerOwnedContext {
+  sellingPriceTenths: number;
+  bankTenths: number;
+  isStarter: boolean;
+  isCaptain: boolean;
+  isViceCaptain: boolean;
+  benchIndex: number | null;
+  onTransferOut: () => void;
+  onStartSwap: () => void;
+  onMoveBench: (direction: 'left' | 'right') => void;
+  onSetCaptain: () => void;
+  onSetViceCaptain: () => void;
+  onAdjustSellingPrice: (nextTenths: number) => void;
+  onOpenOverrides: () => void;
+}
+
 interface PlayerDetailDrawerProps {
   element: FplElement | null;
   team: FplTeam | undefined;
   breakdownsByGw: Map<number, ProjectionBreakdown> | undefined;
   gws: number[];
   templateStat?: TemplatePlayerStat;
+  isWatched: boolean;
   isLocked: boolean;
   isExcluded: boolean;
   minutesOverride: number | undefined;
+  ownedContext?: DrawerOwnedContext;
   onClose: () => void;
+  onToggleWatchlist: (id: number) => void;
   onToggleLock: (id: number) => void;
   onToggleExclude: (id: number) => void;
   onSetMinutesOverride: (id: number, mins: number | undefined) => void;
@@ -33,10 +68,13 @@ export function PlayerDetailDrawer({
   breakdownsByGw,
   gws,
   templateStat,
+  isWatched,
   isLocked,
   isExcluded,
   minutesOverride,
+  ownedContext,
   onClose,
+  onToggleWatchlist,
   onToggleLock,
   onToggleExclude,
   onSetMinutesOverride,
@@ -74,6 +112,10 @@ export function PlayerDetailDrawer({
     (s, gw) => s + (breakdownsByGw?.get(gw)?.totalXPts ?? 0),
     0
   );
+  const isBenchOutfield =
+    ownedContext !== undefined &&
+    !ownedContext.isStarter &&
+    (ownedContext.benchIndex ?? 0) >= 1;
 
   return (
     <div
@@ -125,17 +167,17 @@ export function PlayerDetailDrawer({
                   </span>
                 ) : null}
                 {element.penalties_order === 1 ? (
-                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-300">
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
                     PEN #1
                   </span>
                 ) : null}
                 {element.corners_and_indirect_freekicks_order === 1 ? (
-                  <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-600 dark:text-sky-300">
+                  <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:text-sky-300">
                     CK #1
                   </span>
                 ) : null}
                 {element.direct_freekicks_order === 1 ? (
-                  <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[9px] font-bold text-purple-600 dark:text-purple-300">
+                  <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[9px] font-bold text-purple-700 dark:text-purple-300">
                     FK #1
                   </span>
                 ) : null}
@@ -162,12 +204,150 @@ export function PlayerDetailDrawer({
             </div>
           ) : null}
 
-          {/* Co-Pilot Controls */}
+          {/* Squad Actions Bar (only for players owned in active GW) */}
+          {ownedContext ? (
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/[0.06] p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                <span>Squad Actions</span>
+                <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                  Sell <strong className="text-[var(--text-primary)]">{formatMoney(ownedContext.sellingPriceTenths)}</strong> · Max{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    {formatMoney(ownedContext.bankTenths + ownedContext.sellingPriceTenths)}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={ownedContext.onTransferOut}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer transition-colors"
+                >
+                  <Repeat2 className="h-3.5 w-3.5" />
+                  Transfer Out
+                </button>
+                <button
+                  type="button"
+                  onClick={ownedContext.onStartSwap}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-emerald-500/15 cursor-pointer transition-colors"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-500" />
+                  Swap / Bench
+                </button>
+
+                {isBenchOutfield ? (
+                  <div className="inline-flex items-center overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                    <button
+                      type="button"
+                      disabled={ownedContext.benchIndex === 1}
+                      onClick={() => ownedContext.onMoveBench('left')}
+                      className="inline-flex h-8 w-8 items-center justify-center hover:bg-[var(--bg-subtle)] disabled:opacity-35 cursor-pointer"
+                      title="Move earlier in bench order"
+                      aria-label="Move earlier in bench order"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <div className="h-8 w-px bg-[var(--border-hairline)]" />
+                    <button
+                      type="button"
+                      disabled={ownedContext.benchIndex === 3}
+                      onClick={() => ownedContext.onMoveBench('right')}
+                      className="inline-flex h-8 w-8 items-center justify-center hover:bg-[var(--bg-subtle)] disabled:opacity-35 cursor-pointer"
+                      title="Move later in bench order"
+                      aria-label="Move later in bench order"
+                    >
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : null}
+
+                {ownedContext.isStarter ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={ownedContext.isCaptain}
+                      onClick={ownedContext.onSetCaptain}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:border-amber-400 disabled:opacity-45 cursor-pointer"
+                    >
+                      <Crown className="h-3.5 w-3.5 text-amber-500" />
+                      {ownedContext.isCaptain ? 'Captain' : 'Make Captain'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={ownedContext.isViceCaptain}
+                      onClick={ownedContext.onSetViceCaptain}
+                      className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:border-slate-400 disabled:opacity-45 cursor-pointer"
+                    >
+                      {ownedContext.isViceCaptain ? 'Vice-Capt' : 'Make VC'}
+                    </button>
+                  </>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/20 pt-2">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  Edit Selling Price
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex items-center overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        ownedContext.onAdjustSellingPrice(
+                          Math.max(10, ownedContext.sellingPriceTenths - 1)
+                        )
+                      }
+                      aria-label="Decrease selling price by 0.1m"
+                      className="inline-flex h-7 w-7 items-center justify-center hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="min-w-[54px] px-2 text-center font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
+                      {formatMoney(ownedContext.sellingPriceTenths)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        ownedContext.onAdjustSellingPrice(ownedContext.sellingPriceTenths + 1)
+                      }
+                      aria-label="Increase selling price by 0.1m"
+                      className="inline-flex h-7 w-7 items-center justify-center hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={ownedContext.onOpenOverrides}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    Overrides
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Co-Pilot Controls + Watchlist Star */}
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-3">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Optimizer Co-Pilot Controls
+              Watchlist &amp; Optimizer Co-Pilot
             </div>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleWatchlist(element.id)}
+                className={[
+                  'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold cursor-pointer transition-colors',
+                  isWatched
+                    ? 'border-amber-500 bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-amber-400',
+                ].join(' ')}
+              >
+                <Star className={`h-3.5 w-3.5 ${isWatched ? 'fill-current' : ''}`} />
+                {isWatched ? 'Watching' : 'Watch'}
+              </button>
               <button
                 type="button"
                 onClick={() => onToggleLock(element.id)}
@@ -179,7 +359,7 @@ export function PlayerDetailDrawer({
                 ].join(' ')}
               >
                 <Lock className="h-3.5 w-3.5" />
-                {isLocked ? 'Locked in Optimizer' : 'Lock in Optimizer'}
+                {isLocked ? 'Locked' : 'Lock'}
               </button>
               <button
                 type="button"
@@ -192,7 +372,7 @@ export function PlayerDetailDrawer({
                 ].join(' ')}
               >
                 <Ban className="h-3.5 w-3.5" />
-                {isExcluded ? 'Excluded' : 'Exclude from Optimizer'}
+                {isExcluded ? 'Excluded' : 'Exclude'}
               </button>
             </div>
 
@@ -208,7 +388,7 @@ export function PlayerDetailDrawer({
                   <button
                     type="button"
                     onClick={() => onSetMinutesOverride(element.id, undefined)}
-                    className="inline-flex items-center gap-1 text-[10px] text-amber-500 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
                   >
                     <RotateCcw className="h-2.5 w-2.5" />
                     Reset
@@ -254,18 +434,25 @@ export function PlayerDetailDrawer({
                   value: `${gDelta >= 0 ? '+' : ''}${gDelta.toFixed(2)}`,
                   tone:
                     gDelta > 0.5
-                      ? 'text-emerald-500'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : gDelta < -0.5
-                        ? 'text-rose-500'
+                        ? 'text-rose-600 dark:text-rose-400'
                         : '',
                 },
                 {
                   label: 'Net Tr. GW',
                   value: `${netTr >= 0 ? '+' : ''}${(netTr / 1000).toFixed(1)}k`,
-                  tone: netTr >= 0 ? 'text-emerald-500' : 'text-rose-500',
+                  tone:
+                    netTr >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400',
                   icon: netTr >= 0 ? TrendingUp : TrendingDown,
                 },
-                { label: 'Horizon xPts', value: horizonTotal.toFixed(1), tone: 'text-emerald-500' },
+                {
+                  label: 'Horizon xPts',
+                  value: horizonTotal.toFixed(1),
+                  tone: 'text-emerald-600 dark:text-emerald-400',
+                },
               ].map((stat) => (
                 <div
                   key={stat.label}
@@ -325,7 +512,7 @@ export function PlayerDetailDrawer({
                         <td className="px-1.5 py-1.5 text-right">{b.appearancePts.toFixed(1)}</td>
                         <td className="px-1.5 py-1.5 text-right">{b.attackPts.toFixed(1)}</td>
                         <td className="px-1.5 py-1.5 text-right">{b.cleanSheetPts.toFixed(1)}</td>
-                        <td className="px-1.5 py-1.5 text-right text-rose-500">
+                        <td className="px-1.5 py-1.5 text-right text-rose-600 dark:text-rose-400">
                           {b.goalsConcededPenalty !== 0 ? b.goalsConcededPenalty.toFixed(1) : '0.0'}
                         </td>
                         <td className="px-1.5 py-1.5 text-right">{b.defConPts.toFixed(1)}</td>

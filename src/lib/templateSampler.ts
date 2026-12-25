@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { FplUpstreamError, getBootstrapData } from '@/lib/fplProxy';
 import type {
@@ -10,11 +11,10 @@ import type {
 
 const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
 const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FPLHorizon/2.0';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FPLHorizon/3.1';
 
-const CACHE_DIR = process.env.VERCEL
-  ? path.join('/tmp', 'fpl-horizon-cache')
-  : path.join(process.cwd(), '.cache');
+const SNAPSHOT_DIR = path.join(process.cwd(), 'data', 'snapshots');
+const TMP_CACHE_DIR = path.join(os.tmpdir(), 'fpl-horizon-cache');
 const MAX_CONCURRENCY = 6;
 const MIN_VALID_SAMPLE = 50;
 const REQUEST_TIMEOUT_MS = 8000;
@@ -26,10 +26,28 @@ interface TierConfig {
 }
 
 const TIER_CONFIGS: Record<Exclude<TemplateTier, 'overall'>, TierConfig> = {
-  '1k': { maxPages: 20, pageSampleCount: 16, entriesPerPage: 8 }, // ~128 managers
-  '10k': { maxPages: 200, pageSampleCount: 20, entriesPerPage: 7 }, // ~140 managers
-  '100k': { maxPages: 2000, pageSampleCount: 20, entriesPerPage: 7 }, // ~140 managers
+  '1k': { maxPages: 20, pageSampleCount: 19, entriesPerPage: 8 }, // ~152 managers
+  '10k': { maxPages: 200, pageSampleCount: 25, entriesPerPage: 8 }, // ~200 managers
+  '100k': { maxPages: 2000, pageSampleCount: 25, entriesPerPage: 8 }, // ~200 managers
 };
+
+interface CompactSnapshotPlayer {
+  ownPct: number;
+  capPct: number;
+  tcPct?: number;
+  eoPct: number;
+}
+
+interface CompactSnapshotFile {
+  gw: number;
+  tier: TemplateTier;
+  exact?: boolean;
+  sampleSize: number;
+  attempted?: number;
+  marginOfError?: number;
+  computedAt: number;
+  players: Record<string, CompactSnapshotPlayer | TemplatePlayerStat>;
+}
 
 const globalTemplateHost = globalThis as typeof globalThis & {
   __fplTemplateCache?: Map<string, TemplateSnapshot>;
@@ -47,33 +65,120 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getCacheFilePath(gw: number, tier: TemplateTier): string {
-  return path.join(CACHE_DIR, `fpl-template-gw${gw}-${tier}.json`);
+function getTmpCacheFilePath(gw: number, tier: TemplateTier): string {
+  return path.join(TMP_CACHE_DIR, `fpl-template-gw${gw}-${tier}.json`);
 }
 
-async function readDiskCache(gw: number, tier: TemplateTier): Promise<TemplateSnapshot | null> {
+function getBundledSnapshotPath(gw: number, tier: TemplateTier): string {
+  return path.join(SNAPSHOT_DIR, `gw${gw}-${tier}.json`);
+}
+
+function calcMarginOfError(sampleSize: number, exact: boolean): number {
+  if (exact || sampleSize <= 0) return 0;
+  return Math.round((0.98 / Math.sqrt(sampleSize)) * 1000) / 10;
+}
+
+/**
+ * Parses either a compact collector snapshot (`ownPct/capPct/tcPct/eoPct`)
+ * or a full `TemplateSnapshot` payload.
+ */
+export function parseSnapshotFile(
+  rawJson: string,
+  expectedGw: number,
+  expectedTier: TemplateTier,
+  source: 'snapshot' | 'disk'
+): TemplateSnapshot | null {
   try {
-    const raw = await fs.readFile(getCacheFilePath(gw, tier), 'utf8');
-    const parsed = JSON.parse(raw) as TemplateSnapshot;
-    if (parsed && parsed.tier === tier && parsed.gw === gw && parsed.players) {
-      return parsed;
+    const parsed = JSON.parse(rawJson) as CompactSnapshotFile;
+    if (
+      !parsed ||
+      parsed.tier !== expectedTier ||
+      parsed.gw !== expectedGw ||
+      !parsed.players ||
+      typeof parsed.players !== 'object'
+    ) {
+      return null;
     }
-    return null;
+
+    const players: Record<number, TemplatePlayerStat> = {};
+    for (const [idStr, entry] of Object.entries(parsed.players)) {
+      const id = Number(idStr);
+      if (!Number.isInteger(id) || !entry || typeof entry !== 'object') continue;
+      if ('ownPct' in entry) {
+        players[id] = {
+          playerId: id,
+          ownershipPct: entry.ownPct,
+          captainPct: Math.round(((entry.capPct ?? 0) + (entry.tcPct ?? 0)) * 10) / 10,
+          effectiveOwnershipPct: entry.eoPct,
+        };
+      } else {
+        players[id] = {
+          playerId: id,
+          ownershipPct: entry.ownershipPct,
+          captainPct: entry.captainPct,
+          effectiveOwnershipPct: entry.effectiveOwnershipPct,
+        };
+      }
+    }
+
+    const exact = Boolean(parsed.exact);
+    const sampleSize = parsed.sampleSize ?? 0;
+    return {
+      tier: expectedTier,
+      gw: expectedGw,
+      sampleSize,
+      attempted: parsed.attempted ?? sampleSize,
+      succeeded: sampleSize,
+      rateLimited: 0,
+      isSampled: !exact,
+      exact,
+      marginOfError:
+        parsed.marginOfError !== undefined
+          ? parsed.marginOfError
+          : calcMarginOfError(sampleSize, exact),
+      source,
+      computedAt: parsed.computedAt ?? Date.now(),
+      players,
+    };
   } catch {
     return null;
   }
 }
 
-async function writeDiskCache(snapshot: TemplateSnapshot): Promise<void> {
+async function readBundledSnapshot(
+  gw: number,
+  tier: TemplateTier
+): Promise<TemplateSnapshot | null> {
   try {
-    await fs.mkdir(CACHE_DIR, { recursive: true });
+    const raw = await fs.readFile(getBundledSnapshotPath(gw, tier), 'utf8');
+    return parseSnapshotFile(raw, gw, tier, 'snapshot');
+  } catch {
+    return null;
+  }
+}
+
+async function readTmpDiskCache(
+  gw: number,
+  tier: TemplateTier
+): Promise<TemplateSnapshot | null> {
+  try {
+    const raw = await fs.readFile(getTmpCacheFilePath(gw, tier), 'utf8');
+    return parseSnapshotFile(raw, gw, tier, 'disk');
+  } catch {
+    return null;
+  }
+}
+
+async function writeTmpDiskCache(snapshot: TemplateSnapshot): Promise<void> {
+  try {
+    await fs.mkdir(TMP_CACHE_DIR, { recursive: true });
     await fs.writeFile(
-      getCacheFilePath(snapshot.gw, snapshot.tier),
+      getTmpCacheFilePath(snapshot.gw, snapshot.tier),
       JSON.stringify(snapshot),
       'utf8'
     );
   } catch {
-    // non-fatal disk cache write error (e.g., read-only FS)
+    // Non-fatal fallback to in-memory cache only (e.g., read-only FS / EROFS)
   }
 }
 
@@ -192,18 +297,30 @@ export async function getTemplateSnapshot(
       succeeded: 0,
       rateLimited: 0,
       isSampled: false,
+      exact: true,
+      marginOfError: 0,
+      source: 'bootstrap',
       computedAt: Date.now(),
       players,
     };
   }
 
   const key = `${gw}:${tier}`;
+  // 1. In-memory cache
   const memHit = memCache.get(key);
   if (memHit) {
-    return memHit;
+    return { ...memHit, source: 'memory' };
   }
 
-  const diskHit = await readDiskCache(gw, tier);
+  // 2. Bundled exact/high-confidence snapshot from GitHub Actions collector
+  const bundledHit = await readBundledSnapshot(gw, tier);
+  if (bundledHit) {
+    memCache.set(key, bundledHit);
+    return bundledHit;
+  }
+
+  // 3. Runtime disk cache in os.tmpdir()
+  const diskHit = await readTmpDiskCache(gw, tier);
   if (diskHit) {
     memCache.set(key, diskHit);
     return diskHit;
@@ -214,13 +331,13 @@ export async function getTemplateSnapshot(
     return existing;
   }
 
+  // 4. Live stratified sampling fallback (150 for 1K, 200 for 10K/100K)
   const job = (async (): Promise<TemplateSnapshot> => {
     const startClock = performance.now();
     const cfg = TIER_CONFIGS[tier];
     const pages = buildStratifiedPages(cfg.maxPages, cfg.pageSampleCount);
     let rateLimitedCount = 0;
 
-    // Fetch league pages in staggered batches of 4 to avoid burst 429s
     const entryIds: number[] = [];
     const seenIds = new Set<number>();
     const pageBatchSize = 4;
@@ -241,7 +358,6 @@ export async function getTemplateSnapshot(
       for (const r of batchResults) {
         const rows = r.data?.standings?.results ?? [];
         if (rows.length === 0) continue;
-        // Take evenly spaced entries from each 50-row page
         const step = Math.max(1, Math.floor(rows.length / cfg.entriesPerPage));
         let taken = 0;
         for (let k = 0; k < rows.length && taken < cfg.entriesPerPage; k += step) {
@@ -260,8 +376,6 @@ export async function getTemplateSnapshot(
     }
 
     const attempted = entryIds.length;
-
-    // Bounded concurrency fetch of picks for each sampled manager
     const pickResults = await mapWithConcurrency(
       entryIds,
       MAX_CONCURRENCY,
@@ -297,7 +411,7 @@ export async function getTemplateSnapshot(
 
     const timeMs = Math.round(performance.now() - startClock);
     console.log(
-      `[template] tier=${tier} gw=${gw} attempted=${attempted} succeeded=${succeeded} rateLimited=${rateLimitedCount} timeMs=${timeMs}`
+      `[template] tier=${tier} gw=${gw} attempted=${attempted} succeeded=${succeeded} rateLimited=${rateLimitedCount} timeMs=${timeMs} source=live`
     );
 
     if (succeeded < MIN_VALID_SAMPLE) {
@@ -334,12 +448,15 @@ export async function getTemplateSnapshot(
       succeeded,
       rateLimited: rateLimitedCount,
       isSampled: true,
+      exact: false,
+      marginOfError: calcMarginOfError(succeeded, false),
+      source: 'live',
       computedAt: Date.now(),
       players,
     };
 
     memCache.set(key, snapshot);
-    await writeDiskCache(snapshot);
+    await writeTmpDiskCache(snapshot);
     return snapshot;
   })();
 

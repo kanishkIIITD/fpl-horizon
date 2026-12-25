@@ -1,19 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowLeftRight,
-  ArrowRight,
-  Crown,
-  Edit3,
-  Info,
-  Repeat2,
-  X,
-} from 'lucide-react';
-import { formatMoney, POSITION_SHORT } from '@/engine/constants';
+import { useEffect, useMemo } from 'react';
+import { ArrowLeftRight, X } from 'lucide-react';
 import { canSwapPlayers } from '@/engine/rules';
-import { getStatusMeta } from '@/lib/fplVisuals';
 import { PlayerCard } from '@/components/PlayerCard';
 import type {
   FplElement,
@@ -35,16 +24,12 @@ interface PitchViewProps {
   excludedSet: Set<number>;
   minutesOverrides: Record<number, number>;
   selectedPlayerId: number | null;
+  swapSourcePlayerId: number | null;
   pendingTransferOutId: number | null;
   hasOverlayOpen?: boolean;
-  onSelectPlayer: (id: number | null) => void;
   onInspectPlayer: (id: number) => void;
-  onStartTransferOut: (id: number) => void;
   onSwapPlayers: (idA: number, idB: number) => void;
-  onMoveBench: (playerId: number, direction: 'left' | 'right') => void;
-  onSetCaptain: (playerId: number) => void;
-  onSetViceCaptain: (playerId: number) => void;
-  onEditPrice: () => void;
+  onCancelSwapMode: () => void;
 }
 
 export function StadiumPitchMarkings() {
@@ -55,7 +40,6 @@ export function StadiumPitchMarkings() {
       className="pointer-events-none absolute inset-0 h-full w-full"
       aria-hidden="true"
     >
-      {/* Outer touchline */}
       <rect
         x="24"
         y="12"
@@ -66,7 +50,6 @@ export function StadiumPitchMarkings() {
         stroke="var(--pitch-line)"
         strokeWidth="2"
       />
-      {/* Halfway line */}
       <line
         x1="24"
         y1="330"
@@ -75,7 +58,6 @@ export function StadiumPitchMarkings() {
         stroke="var(--pitch-line)"
         strokeWidth="2"
       />
-      {/* Center circle + spot */}
       <circle
         cx="500"
         cy="330"
@@ -85,7 +67,6 @@ export function StadiumPitchMarkings() {
         strokeWidth="2"
       />
       <circle cx="500" cy="330" r="4" fill="var(--pitch-line)" />
-      {/* Top penalty box + 6-yard box + arc */}
       <rect
         x="280"
         y="12"
@@ -110,7 +91,6 @@ export function StadiumPitchMarkings() {
         stroke="var(--pitch-line)"
         strokeWidth="2"
       />
-      {/* Bottom penalty box + 6-yard box + arc */}
       <rect
         x="280"
         y="530"
@@ -150,47 +130,39 @@ export function PitchView({
   excludedSet,
   minutesOverrides,
   selectedPlayerId,
+  swapSourcePlayerId,
   pendingTransferOutId,
   hasOverlayOpen = false,
-  onSelectPlayer,
   onInspectPlayer,
-  onStartTransferOut,
   onSwapPlayers,
-  onMoveBench,
-  onSetCaptain,
-  onSetViceCaptain,
-  onEditPrice,
+  onCancelSwapMode,
 }: PitchViewProps) {
-  const [swapMode, setSwapMode] = useState(false);
-
-  // Dismiss contextual selection / swap mode cleanly on Escape when no overlay sits above
+  // Cancel 2-click swap highlight mode cleanly on Escape when no overlay sits above
   useEffect(() => {
-    if (!selectedPlayerId || hasOverlayOpen) return;
+    if (!swapSourcePlayerId || hasOverlayOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onSelectPlayer(null);
-        setSwapMode(false);
+        onCancelSwapMode();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedPlayerId, hasOverlayOpen, onSelectPlayer]);
+  }, [swapSourcePlayerId, hasOverlayOpen, onCancelSwapMode]);
 
-  const selectedEl = selectedPlayerId ? elementsById.get(selectedPlayerId) : undefined;
-  const selectedResolved = selectedPlayerId
-    ? gwData.players[selectedPlayerId]
+  const swapSourceEl = swapSourcePlayerId
+    ? elementsById.get(swapSourcePlayerId)
     : undefined;
 
   const validSwapTargets = useMemo(() => {
     const targets = new Set<number>();
-    if (!swapMode || !selectedPlayerId) return targets;
+    if (!swapSourcePlayerId) return targets;
     for (const id of gwData.squadIds) {
-      if (canSwapPlayers(selectedPlayerId, id, gwData.startingIds, elementsById)) {
+      if (canSwapPlayers(swapSourcePlayerId, id, gwData.startingIds, elementsById)) {
         targets.add(id);
       }
     }
     return targets;
-  }, [swapMode, selectedPlayerId, gwData.squadIds, gwData.startingIds, elementsById]);
+  }, [swapSourcePlayerId, gwData.squadIds, gwData.startingIds, elementsById]);
 
   const rowsByPos = useMemo(() => {
     const groups: Record<PositionId, number[]> = { 1: [], 2: [], 3: [], 4: [] };
@@ -202,153 +174,50 @@ export function PitchView({
   }, [gwData.startingIds, elementsById]);
 
   const handleCardClick = (playerId: number) => {
-    if (swapMode && selectedPlayerId && validSwapTargets.has(playerId)) {
-      onSwapPlayers(selectedPlayerId, playerId);
-      setSwapMode(false);
+    if (swapSourcePlayerId) {
+      if (validSwapTargets.has(playerId)) {
+        onSwapPlayers(swapSourcePlayerId, playerId);
+        onCancelSwapMode();
+        return;
+      }
+      if (playerId === swapSourcePlayerId) {
+        onCancelSwapMode();
+        return;
+      }
+      // Clicking an unswappable player exits swap mode and opens that player's drawer
+      onCancelSwapMode();
+      onInspectPlayer(playerId);
       return;
     }
-    if (selectedPlayerId === playerId) {
-      onSelectPlayer(null);
-      setSwapMode(false);
-    } else {
-      onSelectPlayer(playerId);
-      setSwapMode(false);
-    }
+    onInspectPlayer(playerId);
   };
 
   const formationLabel = `${rowsByPos[2].length}-${rowsByPos[3].length}-${rowsByPos[4].length}`;
-  const selectedStatus = selectedEl ? getStatusMeta(selectedEl.status) : null;
-  const selectedTeam = selectedEl ? teamsById.get(selectedEl.team) : undefined;
-  const isBenchOutfield =
-    selectedResolved !== undefined &&
-    !selectedResolved.isStarter &&
-    (selectedResolved.benchIndex ?? 0) >= 1;
+  const eoLabel =
+    templateSnapshot?.tier === 'overall'
+      ? 'Overall'
+      : templateSnapshot
+        ? `Top ${templateSnapshot.tier.toUpperCase()}`
+        : null;
 
   return (
-    <div className="space-y-2.5">
-      {/* Contextual Selection Action Bar */}
-      {selectedEl && selectedResolved ? (
-        <div className="surface-card flex flex-wrap items-center justify-between gap-2 rounded-xl border-emerald-500/40 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-secondary)]">
-              {POSITION_SHORT[selectedEl.element_type]}
+    <div className="relative space-y-2.5">
+      {/* Slim Floating Swap Highlight Pill (only during 2-click swap mode) */}
+      {swapSourcePlayerId && swapSourceEl ? (
+        <div className="flex items-center justify-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/60 bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] shadow-lg">
+            <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-500" />
+            <span>
+              Select player to swap with <strong>{swapSourceEl.web_name}</strong> ·{' '}
+              <span className="text-[var(--text-muted)] font-normal">Esc to cancel</span>
             </span>
-            <span className="text-sm font-bold text-[var(--text-primary)] truncate">
-              {selectedEl.web_name}
-            </span>
-            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
-              {selectedTeam?.short_name} · Sell{' '}
-              <strong className="text-[var(--text-primary)]">
-                {formatMoney(selectedResolved.sellingPriceTenths)}
-              </strong>
-            </span>
-            {selectedStatus ? (
-              <span
-                className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${selectedStatus.badgeClass}`}
-              >
-                {selectedStatus.label}
-                {selectedEl.news ? `: ${selectedEl.news}` : ''}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onInspectPlayer(selectedEl.id)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+              onClick={onCancelSwapMode}
+              aria-label="Cancel swap mode"
+              className="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <Info className="h-3.5 w-3.5" />
-              Inspect
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSwapMode(false);
-                onStartTransferOut(selectedEl.id);
-              }}
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-500 cursor-pointer"
-            >
-              <Repeat2 className="h-3.5 w-3.5" />
-              Transfer Out
-            </button>
-            <button
-              type="button"
-              onClick={() => setSwapMode((m) => !m)}
-              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold cursor-pointer transition-colors ${
-                swapMode
-                  ? 'border-emerald-500 bg-emerald-600 text-white'
-                  : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-emerald-400'
-              }`}
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              {swapMode ? 'Pick Target…' : 'Swap'}
-            </button>
-
-            {isBenchOutfield ? (
-              <div className="inline-flex items-center overflow-hidden rounded-lg border border-[var(--border-hairline)]">
-                <button
-                  type="button"
-                  disabled={selectedResolved.benchIndex === 1}
-                  onClick={() => onMoveBench(selectedEl.id, 'left')}
-                  className="inline-flex h-7 w-7 items-center justify-center bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 cursor-pointer"
-                  title="Move earlier"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                </button>
-                <div className="h-7 w-px bg-[var(--border-hairline)]" />
-                <button
-                  type="button"
-                  disabled={selectedResolved.benchIndex === 3}
-                  onClick={() => onMoveBench(selectedEl.id, 'right')}
-                  className="inline-flex h-7 w-7 items-center justify-center bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 cursor-pointer"
-                  title="Move later"
-                >
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ) : null}
-
-            {selectedResolved.isStarter ? (
-              <>
-                <button
-                  type="button"
-                  disabled={selectedResolved.isCaptain}
-                  onClick={() => onSetCaptain(selectedEl.id)}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-[11px] font-semibold hover:border-amber-400 disabled:opacity-45 cursor-pointer"
-                >
-                  <Crown className="h-3 w-3 text-amber-500" />
-                  C
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedResolved.isViceCaptain}
-                  onClick={() => onSetViceCaptain(selectedEl.id)}
-                  className="inline-flex h-7 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-[11px] font-semibold hover:border-slate-400 disabled:opacity-45 cursor-pointer"
-                >
-                  VC
-                </button>
-              </>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={onEditPrice}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <Edit3 className="h-3 w-3" />
-              Price
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onSelectPlayer(null);
-                setSwapMode(false);
-              }}
-              aria-label="Close selection"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3 w-3" />
             </button>
           </div>
         </div>
@@ -359,9 +228,8 @@ export function PitchView({
         <div
           className="pitch-surface px-1.5 py-5 sm:px-6 sm:py-6"
           onClick={(e) => {
-            if (!(e.target as HTMLElement).closest('button') && selectedPlayerId) {
-              onSelectPlayer(null);
-              setSwapMode(false);
+            if (!(e.target as HTMLElement).closest('button') && swapSourcePlayerId) {
+              onCancelSwapMode();
             }
           }}
         >
@@ -372,9 +240,9 @@ export function PitchView({
             <span className="rounded-full border border-white/12 bg-black/25 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-100/90 backdrop-blur-sm">
               GW {gwData.gw} · {formationLabel}
             </span>
-            {templateSnapshot ? (
+            {eoLabel ? (
               <span className="rounded-full border border-indigo-400/25 bg-black/25 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-200 backdrop-blur-sm">
-                EO%: Top {templateSnapshot.tier.toUpperCase()}
+                EO%: {eoLabel}
               </span>
             ) : null}
           </div>
@@ -402,7 +270,9 @@ export function PitchView({
                       isLocked={lockedSet.has(id)}
                       isExcluded={excludedSet.has(id)}
                       fixtureIndex={fixtureIndex}
-                      isSelected={selectedPlayerId === id}
+                      isSelected={
+                        swapSourcePlayerId === id || selectedPlayerId === id
+                      }
                       isSwapTarget={validSwapTargets.has(id)}
                       isPendingOut={pendingTransferOutId === id}
                       onClick={() => handleCardClick(id)}
@@ -415,7 +285,14 @@ export function PitchView({
         </div>
 
         {/* Frosted-Glass Bench Tray */}
-        <div className="border-t border-white/10 bg-[var(--bg-surface)]/92 px-2 py-3.5 sm:px-6 backdrop-blur-md">
+        <div
+          className="border-t border-white/10 bg-[var(--bg-surface)]/92 px-2 py-3.5 sm:px-6 backdrop-blur-md"
+          onClick={(e) => {
+            if (!(e.target as HTMLElement).closest('button') && swapSourcePlayerId) {
+              onCancelSwapMode();
+            }
+          }}
+        >
           <div className="mb-2.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             <span>Substitutes Bench</span>
             <span className="font-mono">
@@ -442,7 +319,9 @@ export function PitchView({
                   isLocked={lockedSet.has(id)}
                   isExcluded={excludedSet.has(id)}
                   fixtureIndex={fixtureIndex}
-                  isSelected={selectedPlayerId === id}
+                  isSelected={
+                    swapSourcePlayerId === id || selectedPlayerId === id
+                  }
                   isSwapTarget={validSwapTargets.has(id)}
                   isPendingOut={pendingTransferOutId === id}
                   benchTag={idx === 0 ? 'GKP' : String(idx)}

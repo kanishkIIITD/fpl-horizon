@@ -1,6 +1,13 @@
 import { solveOptimizer } from '@/engine/optimizer';
+import {
+  computeOptimizeCacheKey,
+  getOptimizeCacheEntry,
+  setOptimizeCacheEntry,
+} from '@/lib/optimizeCache';
 import { errorResponse, getBootstrapData, getFixturesData } from '@/lib/fplProxy';
 import type { OptimizerMode, OptimizerRequest } from '@/types/fpl';
+
+export const maxDuration = 30;
 
 const VALID_MODES = new Set<OptimizerMode>([
   'lineup',
@@ -33,6 +40,19 @@ export async function POST(req: Request) {
         ? [null, null]
         : await Promise.all([getBootstrapData(), getFixturesData()]);
 
+    const projSig = bootstrap && fixturesPayload
+      ? `${bootstrap.fetchedAt}:${fixturesPayload.fetchedAt}:${bootstrap.elements.length}:${fixturesPayload.fixtures.length}`
+      : `custom:${body.elements?.length ?? 0}:${body.fixtures?.length ?? 0}`;
+
+    const cacheKey = computeOptimizeCacheKey(body, projSig);
+    const cached = getOptimizeCacheEntry(cacheKey);
+    if (cached) {
+      console.log(
+        `[optimizer] mode=${body.mode} pool=${cached.poolSize} status=${cached.status} timeMs=0 cacheHit=true`
+      );
+      return Response.json({ ...cached, solveTimeMs: 0 });
+    }
+
     const result = await solveOptimizer({
       mode: body.mode,
       elements: body.elements ?? bootstrap!.elements,
@@ -48,6 +68,10 @@ export async function POST(req: Request) {
       constraints: body.constraints,
       eoByPlayerId: body.eoByPlayerId,
     });
+
+    if (result.status !== 'Error') {
+      setOptimizeCacheEntry(cacheKey, result);
+    }
 
     return Response.json(result);
   } catch (err) {

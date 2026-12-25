@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { solveOptimizer } from '@/engine/optimizer';
+import { selectCaptainEligibleIds, solveOptimizer } from '@/engine/optimizer';
+import { buildHorizonProjections } from '@/engine/projections';
 import {
   validateClubLimit,
   validateFormation,
@@ -374,6 +375,44 @@ describe('HiGHS MILP Optimizer (all 5 modes + constraints + benchmarks)', () => 
       expect(plan.freeTransfersBefore).toBeLessThanOrEqual(5);
     }
     expect(res.solveTimeMs).toBeLessThan(2500);
+  });
+
+  it('mode=multi_gw_path enforces Hold-Baseline Dominance Guard (non-negative Net Gain & transfer caps)', async () => {
+    const res = await solveOptimizer({
+      mode: 'multi_gw_path',
+      elements,
+      teams,
+      fixtures,
+      baseline,
+      overrides,
+      mutationsByGw: {},
+      horizonLength: 5,
+      constraints: defaultConstraints,
+    });
+    expect(res.options).toHaveLength(1);
+    const opt = res.options[0];
+    expect(opt.gainXPts).toBeGreaterThanOrEqual(0);
+    expect(opt.totalMoves).toBeLessThanOrEqual(6);
+    for (const plan of opt.gwPlans) {
+      expect(plan.moves.length).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('selectCaptainEligibleIds prunes pool to top scorers plus owned players', () => {
+    const proj = buildHorizonProjections(elements, teams, fixtures, 17, 21);
+    const ownedSet = new Set([...baseline.startingIds, ...baseline.benchIds]);
+    const eligible = selectCaptainEligibleIds(
+      elements,
+      17,
+      proj,
+      ownedSet,
+      'balanced',
+      undefined,
+      9
+    );
+    expect(eligible.size).toBeGreaterThanOrEqual(9);
+    expect(eligible.size).toBeLessThanOrEqual(12);
+    expect(eligible.size).toBeLessThan(elements.length);
   });
 
   it('mode=chip_advisor produces upside matrix including Wildcard across available chips', async () => {

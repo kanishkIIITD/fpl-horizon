@@ -4,6 +4,8 @@ import type { TemplateTier } from '@/types/fpl';
 
 const VALID_TIERS = new Set<TemplateTier>(['overall', '1k', '10k', '100k']);
 
+export const maxDuration = 30;
+
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);

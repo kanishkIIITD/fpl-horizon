@@ -844,10 +844,16 @@ export function OptimizerView({
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : 'text-rose-600 dark:text-rose-400'
                         }`}
+                        title={opt.objectiveNote ?? 'Exact net horizon xPts vs. Hold baseline'}
                       >
                         {opt.gainXPts >= 0 ? '+' : ''}
                         {opt.gainXPts.toFixed(1)} xPts
                       </div>
+                      {opt.objectiveNote ? (
+                        <div className="font-sans text-[8.5px] text-[var(--text-muted)] max-w-[145px] truncate" title={opt.objectiveNote}>
+                          {opt.objectiveNote}
+                        </div>
+                      ) : null}
                     </div>
                     <div className="h-7 w-px bg-[var(--border-hairline)]" />
                     <div className="text-right">

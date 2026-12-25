@@ -53,6 +53,7 @@ interface TransferMarketProps {
   pendingTransferOutId: number | null;
   watchlistIds: number[];
   initialQuery?: string;
+  initialClubId?: number | 'all';
   onCancelTransferOut: () => void;
   onInspectPlayer: (id: number) => void;
   onTransferIn: (outPlayerId: number, inPlayerId: number) => void;
@@ -72,6 +73,7 @@ export function TransferMarket({
   pendingTransferOutId,
   watchlistIds,
   initialQuery = '',
+  initialClubId = 'all',
   onCancelTransferOut,
   onInspectPlayer,
   onTransferIn,
@@ -82,7 +84,7 @@ export function TransferMarket({
     token: number | null;
     value: PositionId | 'all';
   } | null>(null);
-  const [clubFilter, setClubFilter] = useState<number | 'all'>('all');
+  const [clubFilter, setClubFilter] = useState<number | 'all'>(initialClubId);
   const [affordableOverride, setAffordableOverride] = useState<{
     token: number | null;
     value: boolean;
@@ -252,11 +254,11 @@ export function TransferMarket({
       {pendingOutEl && pendingOutResolved ? (
         <div className="flex items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-2 text-xs">
           <div className="min-w-0">
-            <div className="font-semibold text-rose-600 dark:text-rose-300 truncate">
-              Replacing {pendingOutEl.web_name} ({POSITION_SHORT[pendingOutEl.element_type]})
+            <div className="font-semibold text-rose-700 dark:text-rose-300 truncate">
+              Replacing: {pendingOutEl.web_name} ({formatMoney(pendingOutResolved.sellingPriceTenths)}) · Max {formatMoney(budgetTenths)}
             </div>
             <div className="text-[10px] text-[var(--text-secondary)] tabular-nums">
-              Max Budget: <strong className="text-[var(--text-primary)]">{formatMoney(budgetTenths)}</strong> (Bank {formatMoney(gwData.bankTenths)} + Sell {formatMoney(pendingOutResolved.sellingPriceTenths)})
+              {POSITION_SHORT[pendingOutEl.element_type]} · Bank {formatMoney(gwData.bankTenths)} + Sell {formatMoney(pendingOutResolved.sellingPriceTenths)}
             </div>
           </div>
           <button

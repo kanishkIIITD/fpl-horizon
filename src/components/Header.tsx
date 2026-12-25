@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Download,
+  GitCompareArrows,
   Loader2,
   Moon,
   Pencil,
@@ -26,6 +27,7 @@ interface HeaderProps {
   onLoadTeamId: (entryId: number) => void;
   onLoadDemo: () => void;
   onPlanContextChange?: () => void;
+  onComparePlans?: () => void;
   onFeedback: (msg: string, kind: 'ok' | 'err') => void;
 }
 
@@ -58,6 +60,7 @@ export function Header({
   onLoadTeamId,
   onLoadDemo,
   onPlanContextChange,
+  onComparePlans,
   onFeedback,
 }: HeaderProps) {
   const theme = usePlannerStore((s) => s.theme);
@@ -376,6 +379,19 @@ export function Header({
                       <Plus className="h-3.5 w-3.5 text-emerald-500" />
                       New Blank Plan (Same Squad)
                     </button>
+                    {onComparePlans ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onComparePlans();
+                          setPlanMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        <GitCompareArrows className="h-3.5 w-3.5 text-indigo-500" />
+                        Compare Plans ({plans.length})
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={handleExport}

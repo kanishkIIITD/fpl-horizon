@@ -439,6 +439,9 @@ export interface TemplateSnapshot {
   succeeded: number;
   rateLimited: number;
   isSampled: boolean;
+  exact?: boolean;
+  marginOfError?: number;
+  source?: 'memory' | 'snapshot' | 'disk' | 'live' | 'bootstrap';
   computedAt: number;
   players: Record<number, TemplatePlayerStat>;
 }
@@ -499,6 +502,7 @@ export interface OptimizerCandidateOption {
   netXPts: number;
   baselineXPts: number;
   gainXPts: number;
+  objectiveNote?: string;
   remainingBankTenths: number;
   status: string;
   solveTimeMs: number;

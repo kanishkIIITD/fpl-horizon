@@ -46,8 +46,52 @@ function round2(v: number): number {
 }
 
 function fmtCoeff(v: number): string {
-  const n = Math.abs(v) < 1e-6 ? 0 : v;
-  return n.toFixed(4);
+  const n = Math.abs(v) < 1e-7 ? 0 : v;
+  return n.toFixed(5);
+}
+
+/**
+ * Selects captain-eligible players for a GW to prune branch-and-bound variables:
+ * top `topCount` by weighted GW xPts plus up to 3 highest-scoring owned players.
+ */
+export function selectCaptainEligibleIds(
+  pool: FplElement[],
+  gw: number,
+  proj: HorizonProjectionsResult,
+  ownedSet: Set<number>,
+  riskMode: RiskMode = 'balanced',
+  eoByPlayerId?: Record<number, number>,
+  topCount = 9
+): Set<number> {
+  const scored = pool.map((el) => ({
+    id: el.id,
+    owned: ownedSet.has(el.id),
+    score: applyRiskWeight(
+      proj.playerXPts.get(el.id)?.get(gw) ?? 0,
+      el,
+      riskMode,
+      eoByPlayerId
+    ),
+  }));
+  scored.sort((a, b) => b.score - a.score || a.id - b.id);
+
+  const eligible = new Set<number>();
+  for (let i = 0; i < Math.min(topCount, scored.length); i++) {
+    eligible.add(scored[i].id);
+  }
+  let ownedAdded = 0;
+  for (const item of scored) {
+    if (ownedAdded >= 3) break;
+    if (item.owned) {
+      if (!eligible.has(item.id)) eligible.add(item.id);
+      ownedAdded += 1;
+    }
+  }
+  // Ensure at least 1 eligible player even in degenerate empty-xPts cases
+  if (eligible.size === 0 && scored.length > 0) {
+    eligible.add(scored[0].id);
+  }
+  return eligible;
 }
 
 function applyRiskWeight(
@@ -484,6 +528,7 @@ function solveSquadSelectionModel(params: {
   exactTransfers?: number; // when set, constrains number of newly bought players = exactTransfers
   excludePreviousSquadMoves?: number[]; // optional banned-in player IDs for diversity
   mipRelGap?: number;
+  timeLimit?: number;
 }): {
   squadIds: number[];
   gwPlans: OptimizerGwPlan[];
@@ -506,6 +551,7 @@ function solveSquadSelectionModel(params: {
     exactTransfers,
     excludePreviousSquadMoves,
     mipRelGap = 0.005,
+    timeLimit = 3.5,
   } = params;
 
   const ownedSet = new Set(ownedIds);
@@ -597,24 +643,37 @@ function solveSquadSelectionModel(params: {
 
     const xTerms: Array<{ coef: number; varName: string }> = [];
     const cTerms: Array<{ coef: number; varName: string }> = [];
+    const capEligible = selectCaptainEligibleIds(
+      pool,
+      gw,
+      proj,
+      ownedSet,
+      constraints.riskMode,
+      eoByPlayerId,
+      10
+    );
 
     for (const el of pool) {
       const id = el.id;
       const raw = proj.playerXPts.get(id)?.get(gw) ?? 0;
       const w = applyRiskWeight(raw, el, constraints.riskMode, eoByPlayerId) * decay;
       const xName = `x_${t}_${id}`;
-      const cName = `c_${t}_${id}`;
-      binaries.push(xName, cName);
+      binaries.push(xName);
       xTerms.push({ coef: 1, varName: xName });
-      cTerms.push({ coef: 1, varName: cName });
 
       lpCons.push(`xs_${t}_${id}: ${xName} - s_${id} <= 0`);
-      lpCons.push(`cx_${t}_${id}: ${cName} - ${xName} <= 0`);
+
+      if (capEligible.has(id)) {
+        const cName = `c_${t}_${id}`;
+        binaries.push(cName);
+        cTerms.push({ coef: 1, varName: cName });
+        lpCons.push(`cx_${t}_${id}: ${cName} - ${xName} <= 0`);
+        objTerms.push({ coef: capExtra * w, varName: cName });
+      }
 
       // bench gets benchFactor * w; starter gets w; captain adds capExtra * w
       objTerms.push({ coef: benchFactor * w, varName: `s_${id}` });
       objTerms.push({ coef: (1 - benchFactor) * w, varName: xName });
-      objTerms.push({ coef: capExtra * w, varName: cName });
     }
 
     lpCons.push(`xi_${t}: ${buildLpExpr(xTerms)} = 11`);
@@ -644,7 +703,7 @@ function solveSquadSelectionModel(params: {
 
   const sol = highs.solve(lp, {
     output_flag: false,
-    time_limit: 4.5,
+    time_limit: timeLimit,
     mip_rel_gap: mipRelGap,
   });
 
@@ -799,6 +858,7 @@ function solveMultiGwPath(params: {
   // Track which previous permanent index each GW connects to (Free Hit reverts!)
   let permPrevIdx = -1; // -1 represents baseline ownedIds / initialBankTenths
   const permPrevByGw: number[] = [];
+  const allNonChipInTerms: Array<{ coef: number; varName: string }> = [];
 
   for (let t = 0; t < T; t++) {
     permPrevByGw.push(permPrevIdx);
@@ -820,6 +880,17 @@ function solveMultiGwPath(params: {
     const inTerms: Array<{ coef: number; varName: string }> = [];
     const cashFlowTerms: Array<{ coef: number; varName: string }> = [];
 
+    // Captain variable pruning: only top 9 highest-xPts players + top 3 owned in GW t
+    const capEligible = selectCaptainEligibleIds(
+      pool,
+      gw,
+      proj,
+      ownedSet,
+      constraints.riskMode,
+      eoByPlayerId,
+      9
+    );
+
     for (const el of pool) {
       const id = el.id;
       const sName = `s_${t}_${id}`;
@@ -827,10 +898,9 @@ function solveMultiGwPath(params: {
       const cName = `c_${t}_${id}`;
       const inName = `i_${t}_${id}`;
       const outName = `o_${t}_${id}`;
-      binaries.push(sName, xName, cName);
+      binaries.push(sName, xName);
       sTerms.push({ coef: 1, varName: sName });
       xTerms.push({ coef: 1, varName: xName });
-      cTerms.push({ coef: 1, varName: cName });
 
       const sellP = sellPriceById.get(id) ?? el.now_cost;
       const buyP = buyPriceById.get(id) ?? el.now_cost;
@@ -838,8 +908,15 @@ function solveMultiGwPath(params: {
       if (!isFH) {
         binaries.push(inName, outName);
         inTerms.push({ coef: 1, varName: inName });
+        if (!isWC) {
+          allNonChipInTerms.push({ coef: 1, varName: inName });
+        }
         cashFlowTerms.push({ coef: sellP, varName: outName });
         cashFlowTerms.push({ coef: -buyP, varName: inName });
+
+        // Tiny deterministic symmetry-breaking favoring earlier GWs / lower player IDs
+        const tiePenalty = -0.0002 * (t + 1) - 0.00001 * (id % 99);
+        objTerms.push({ coef: tiePenalty, varName: inName });
 
         if (permPrevIdx === -1) {
           const initVal = ownedSet.has(id) ? 1 : 0;
@@ -853,7 +930,11 @@ function solveMultiGwPath(params: {
       }
 
       lpCons.push(`xs_${t}_${id}: ${xName} - ${sName} <= 0`);
-      lpCons.push(`cx_${t}_${id}: ${cName} - ${xName} <= 0`);
+      if (capEligible.has(id)) {
+        binaries.push(cName);
+        cTerms.push({ coef: 1, varName: cName });
+        lpCons.push(`cx_${t}_${id}: ${cName} - ${xName} <= 0`);
+      }
 
       if (lockedSet.has(id)) {
         lpCons.push(`lk_${t}_${id}: ${sName} = 1`);
@@ -865,7 +946,14 @@ function solveMultiGwPath(params: {
       const w = applyRiskWeight(raw, el, constraints.riskMode, eoByPlayerId) * decay;
       objTerms.push({ coef: benchFactor * w, varName: sName });
       objTerms.push({ coef: (1 - benchFactor) * w, varName: xName });
-      objTerms.push({ coef: capExtra * w, varName: cName });
+      if (capEligible.has(id)) {
+        objTerms.push({ coef: capExtra * w, varName: cName });
+      }
+    }
+
+    // Per-GW transfer cap (<= 3 on non-WC/FH Gameweeks) to eliminate churn paths
+    if (!isFH && !isWC && inTerms.length > 0) {
+      lpCons.push(`ptc_${t}: ${buildLpExpr(inTerms)} <= 3`);
     }
 
     lpCons.push(`sq_${t}: ${buildLpExpr(sTerms)} = 15`);
@@ -978,6 +1066,11 @@ function solveMultiGwPath(params: {
     }
   }
 
+  // Total non-chip transfer cap across horizon (<= 6) to eliminate absurd churn paths
+  if (allNonChipInTerms.length > 0) {
+    lpCons.push(`tot_tr: ${buildLpExpr(allNonChipInTerms)} <= 6`);
+  }
+
   const lp = [
     'Maximize',
     `  obj: ${buildLpObjective(objTerms)}`,
@@ -994,8 +1087,8 @@ function solveMultiGwPath(params: {
 
   const sol = highs.solve(lp, {
     output_flag: false,
-    time_limit: 2.3,
-    mip_rel_gap: 0.015,
+    time_limit: 6.0,
+    mip_rel_gap: 0.012,
   });
 
   if (sol.Status === 'Infeasible' || sol.Status === 'Unbounded') {
@@ -1433,9 +1526,20 @@ export async function solveOptimizer(
       });
       poolSize = pool.length;
 
-      const baseScore = computeBaselineScore(gws, chipsByGw);
-      const candidates: OptimizerCandidateOption[] = [];
+      const candidates: Array<{ option: OptimizerCandidateOption; rankObj: number }> = [];
       const activeChip = chipsByGw.get(targetGw) ?? null;
+      const riskNote =
+        constraints.riskMode !== 'balanced'
+          ? `Ranked with ${constraints.riskMode === 'shield' ? 'Shield' : 'Chase'} EO weighting`
+          : undefined;
+      const ftNote =
+        constraints.ftRollValue > 0 && activeChip !== 'wildcard' && activeChip !== 'freehit'
+          ? `+${constraints.ftRollValue.toFixed(1)}/FT roll value`
+          : undefined;
+      const objectiveNote = [riskNote, ftNote].filter(Boolean).join(' · ') || undefined;
+
+      // Evaluate Hold (k = 0) FIRST as exact Auto-XI baseline
+      let holdDecayedNet = computeBaselineScore(gws, chipsByGw);
 
       // Evaluate k = 0 (Roll), 1, 2, 3 transfers
       for (const k of [0, 1, 2, 3]) {
@@ -1454,6 +1558,7 @@ export async function solveOptimizer(
           eoByPlayerId,
           exactTransfers: k,
           mipRelGap: 0.008,
+          timeLimit: 2.5,
         });
         if (!solved) continue;
         overallStatus = solved.status;
@@ -1473,12 +1578,11 @@ export async function solveOptimizer(
           (s, p, i) => s + p.projectedPointsRaw * Math.pow(constraints.horizonDecay, i),
           0
         );
-        const net = round2(decayedPts - hitPoints + ftAfter * constraints.ftRollValue);
-        const baseWithFt = round2(
-          baseScore +
-            Math.min(MAX_FREE_TRANSFERS, entryGwData.freeTransfers + 1) *
-              constraints.ftRollValue
-        );
+        const exactNet = round2(decayedPts - hitPoints);
+        if (k === 0) {
+          holdDecayedNet = exactNet;
+        }
+        const rankObj = round2(exactNet + ftAfter * constraints.ftRollValue);
 
         const plansWithMeta = solved.gwPlans.map((p, idx) =>
           idx === 0
@@ -1493,30 +1597,34 @@ export async function solveOptimizer(
         );
 
         candidates.push({
-          id: `suggest-${targetGw}-k${k}`,
-          label:
-            k === 0
-              ? `Roll Transfer (${entryGwData.freeTransfers}→${ftAfter} FT)`
-              : `${k} Transfer${k > 1 ? 's' : ''}${hitPoints > 0 ? ` (-${hitPoints})` : ' (Free)'}`,
-          description:
-            k === 0
-              ? 'Save your transfer and optimize starting XI & captaincy.'
-              : `Optimal ${k}-move package ranked with -4 hit cost & ${constraints.ftRollValue.toFixed(1)} FT roll value.`,
-          gwPlans: plansWithMeta,
-          totalMoves: k,
-          totalHits: hitPoints,
-          netXPts: round2(decayedPts - hitPoints),
-          baselineXPts: baseScore,
-          gainXPts: round2(net - baseWithFt),
-          remainingBankTenths: solved.remainingBankTenths,
-          status: solved.status,
-          solveTimeMs: Math.round(performance.now() - tStart),
-          poolSize,
+          rankObj,
+          option: {
+            id: `suggest-${targetGw}-k${k}`,
+            label:
+              k === 0
+                ? `Roll Transfer (${entryGwData.freeTransfers}→${ftAfter} FT)`
+                : `${k} Transfer${k > 1 ? 's' : ''}${hitPoints > 0 ? ` (-${hitPoints})` : ' (Free)'}`,
+            description:
+              k === 0
+                ? 'Save your transfer and optimize starting XI & captaincy.'
+                : `Optimal ${k}-move package with exact -4 hit deduction vs. holding.`,
+            gwPlans: plansWithMeta,
+            totalMoves: k,
+            totalHits: hitPoints,
+            netXPts: exactNet,
+            baselineXPts: holdDecayedNet,
+            gainXPts: round2(exactNet - holdDecayedNet),
+            objectiveNote,
+            remainingBankTenths: solved.remainingBankTenths,
+            status: solved.status,
+            solveTimeMs: Math.round(performance.now() - tStart),
+            poolSize,
+          },
         });
       }
 
       // Add one alternative 1-transfer move (excluding the top 1-transfer incoming player)
-      const bestOne = candidates.find((c) => c.totalMoves === 1);
+      const bestOne = candidates.find((c) => c.option.totalMoves === 1)?.option;
       const bannedId = bestOne?.gwPlans[0].moves[0]?.inPlayerId;
       if (bannedId !== undefined) {
         const altStart = performance.now();
@@ -1535,6 +1643,7 @@ export async function solveOptimizer(
           exactTransfers: 1,
           excludePreviousSquadMoves: [bannedId],
           mipRelGap: 0.008,
+          timeLimit: 2.0,
         });
         if (altSolved) {
           const hitPoints =
@@ -1552,43 +1661,45 @@ export async function solveOptimizer(
             (s, p, i) => s + p.projectedPointsRaw * Math.pow(constraints.horizonDecay, i),
             0
           );
-          const baseWithFt = round2(
-            baseScore +
-              Math.min(MAX_FREE_TRANSFERS, entryGwData.freeTransfers + 1) *
-                constraints.ftRollValue
-          );
+          const exactNet = round2(decayedPts - hitPoints);
           candidates.push({
-            id: `suggest-${targetGw}-k1-alt`,
-            label: `Alt 1 Transfer${hitPoints > 0 ? ` (-${hitPoints})` : ' (Free)'}`,
-            description: 'Second-best single transfer excluding top recommendation.',
-            gwPlans: altSolved.gwPlans.map((p, idx) =>
-              idx === 0
-                ? {
-                    ...p,
-                    freeTransfersBefore: entryGwData.freeTransfers,
-                    freeTransfersAfter: ftAfter,
-                    hitPoints,
-                    projectedPointsNet: round2(p.projectedPointsRaw - hitPoints),
-                  }
-                : p
-            ),
-            totalMoves: 1,
-            totalHits: hitPoints,
-            netXPts: round2(decayedPts - hitPoints),
-            baselineXPts: baseScore,
-            gainXPts: round2(
-              decayedPts - hitPoints + ftAfter * constraints.ftRollValue - baseWithFt
-            ),
-            remainingBankTenths: altSolved.remainingBankTenths,
-            status: altSolved.status,
-            solveTimeMs: Math.round(performance.now() - altStart),
-            poolSize,
+            rankObj: round2(exactNet + ftAfter * constraints.ftRollValue),
+            option: {
+              id: `suggest-${targetGw}-k1-alt`,
+              label: `Alt 1 Transfer${hitPoints > 0 ? ` (-${hitPoints})` : ' (Free)'}`,
+              description: 'Second-best single transfer excluding top recommendation.',
+              gwPlans: altSolved.gwPlans.map((p, idx) =>
+                idx === 0
+                  ? {
+                      ...p,
+                      freeTransfersBefore: entryGwData.freeTransfers,
+                      freeTransfersAfter: ftAfter,
+                      hitPoints,
+                      projectedPointsNet: round2(p.projectedPointsRaw - hitPoints),
+                    }
+                  : p
+              ),
+              totalMoves: 1,
+              totalHits: hitPoints,
+              netXPts: exactNet,
+              baselineXPts: holdDecayedNet,
+              gainXPts: round2(exactNet - holdDecayedNet),
+              objectiveNote,
+              remainingBankTenths: altSolved.remainingBankTenths,
+              status: altSolved.status,
+              solveTimeMs: Math.round(performance.now() - altStart),
+              poolSize,
+            },
           });
         }
       }
 
-      candidates.sort((a, b) => b.gainXPts - a.gainXPts);
-      options = candidates;
+      candidates.sort((a, b) => b.rankObj - a.rankObj);
+      options = candidates.map((c) => ({
+        ...c.option,
+        baselineXPts: holdDecayedNet,
+        gainXPts: round2(c.option.netXPts - holdDecayedNet),
+      }));
     } else if (mode === 'multi_gw_path') {
       const gws: number[] = [];
       const maxPathEnd = Math.min(horizonEnd, horizonStart + 4);
@@ -1612,6 +1723,51 @@ export async function solveOptimizer(
       });
       poolSize = pool.length;
 
+      // Always compute Hold (0-transfer + Auto-XI every GW) baseline first for dominance guard
+      const holdPlans: OptimizerGwPlan[] = [];
+      let holdFt = startEntry.freeTransfers;
+      for (let i = 0; i < gws.length; i++) {
+        const gw = gws[i];
+        const chip = chipsByGw.get(gw) ?? null;
+        const holdLineup = solveLineupModel(
+          highs,
+          startOwned,
+          elementsById,
+          gw,
+          proj,
+          chip,
+          constraints.riskMode,
+          eoByPlayerId
+        );
+        const ftBefore = holdFt;
+        const ftAfter =
+          chip === 'wildcard' || chip === 'freehit'
+            ? ftBefore
+            : Math.min(MAX_FREE_TRANSFERS, ftBefore + 1);
+        holdFt = ftAfter;
+        holdPlans.push({
+          gw,
+          startingIds: holdLineup.startingIds,
+          benchIds: holdLineup.benchIds,
+          captainId: holdLineup.captainId,
+          viceCaptainId: holdLineup.viceCaptainId,
+          moves: [],
+          bankAfterTenths: startEntry.bankTenths,
+          freeTransfersBefore: ftBefore,
+          freeTransfersAfter: ftAfter,
+          hitPoints: 0,
+          activeChip: chip,
+          projectedPointsRaw: holdLineup.rawXPts,
+          projectedPointsNet: holdLineup.rawXPts,
+        });
+      }
+      const holdDecayedNet = round2(
+        holdPlans.reduce(
+          (s, p, i) => s + p.projectedPointsNet * Math.pow(constraints.horizonDecay, i),
+          0
+        )
+      );
+
       const solved = solveMultiGwPath({
         highs,
         pool,
@@ -1626,34 +1782,154 @@ export async function solveOptimizer(
         constraints,
         eoByPlayerId,
       });
-      const elapsed = Math.round(performance.now() - startClock);
-      if (solved) {
-        overallStatus = solved.status;
-        const baseScore = computeBaselineScore(gws, chipsByGw);
-        const totalNetDecayed = solved.gwPlans.reduce(
-          (s, p, i) => s + p.projectedPointsNet * Math.pow(constraints.horizonDecay, i),
-          0
-        );
-        options = [
-          {
-            id: `path-${horizonStart}-${maxPathEnd}`,
-            label: `Optimal ${gws.length}-GW Path (GW ${horizonStart}–${maxPathEnd})`,
-            description: 'Jointly solves transfers, rolled FTs, hits, lineups & captaincy across the horizon.',
-            gwPlans: solved.gwPlans,
-            totalMoves: solved.totalMoves,
-            totalHits: solved.totalHits,
-            netXPts: round2(totalNetDecayed),
-            baselineXPts: baseScore,
-            gainXPts: round2(totalNetDecayed - baseScore),
-            remainingBankTenths: solved.remainingBankTenths,
-            status: solved.status,
-            solveTimeMs: elapsed,
-            poolSize,
-          },
-        ];
-      } else {
-        overallStatus = 'Infeasible';
+
+      // Also evaluate a fast 1-step greedy fallback (best 1 move in GW0) in case HiGHS hits Time limit
+      let greedyBest: {
+        gwPlans: OptimizerGwPlan[];
+        totalMoves: number;
+        totalHits: number;
+        netDecayed: number;
+        remainingBankTenths: number;
+        status: string;
+      } | null = null;
+      const g0Chip = chipsByGw.get(gws[0]) ?? null;
+      if (g0Chip !== 'wildcard' && g0Chip !== 'freehit') {
+        const g1Solved = solveSquadSelectionModel({
+          highs,
+          pool,
+          ownedIds: startOwned,
+          sellPriceById,
+          buyPriceById,
+          budgetTenths:
+            startEntry.bankTenths +
+            startOwned.reduce(
+              (s, id) => s + (sellPriceById.get(id) ?? elementsById.get(id)?.now_cost ?? 0),
+              0
+            ),
+          gws,
+          chipsByGw,
+          proj,
+          constraints,
+          eoByPlayerId,
+          exactTransfers: 1,
+          mipRelGap: 0.01,
+          timeLimit: 1.5,
+        });
+        if (g1Solved) {
+          let gFt = startEntry.freeTransfers;
+          const gPlans = g1Solved.gwPlans.map((p, idx) => {
+            const ftBefore = gFt;
+            const hits = idx === 0 ? Math.max(0, 1 - ftBefore) * 4 : 0;
+            const ftAfter =
+              p.activeChip === 'wildcard' || p.activeChip === 'freehit'
+                ? ftBefore
+                : Math.min(
+                    MAX_FREE_TRANSFERS,
+                    Math.max(0, ftBefore - (idx === 0 ? 1 : 0)) + 1
+                  );
+            gFt = ftAfter;
+            return {
+              ...p,
+              freeTransfersBefore: ftBefore,
+              freeTransfersAfter: ftAfter,
+              hitPoints: hits,
+              projectedPointsNet: round2(p.projectedPointsRaw - hits),
+            };
+          });
+          const gDecayed = round2(
+            gPlans.reduce(
+              (s, p, i) => s + p.projectedPointsNet * Math.pow(constraints.horizonDecay, i),
+              0
+            )
+          );
+          greedyBest = {
+            gwPlans: gPlans,
+            totalMoves: 1,
+            totalHits: gPlans[0].hitPoints,
+            netDecayed: gDecayed,
+            remainingBankTenths: g1Solved.remainingBankTenths,
+            status: g1Solved.status,
+          };
+        }
       }
+
+      const elapsed = Math.round(performance.now() - startClock);
+      const solvedNetDecayed = solved
+        ? round2(
+            solved.gwPlans.reduce(
+              (s, p, i) => s + p.projectedPointsNet * Math.pow(constraints.horizonDecay, i),
+              0
+            )
+          )
+        : -Infinity;
+
+      // Hold-Baseline Dominance Guard: pick strictly highest net horizon xPts among Hold, Greedy-1, and HiGHS
+      let chosenPlans = holdPlans;
+      let chosenMoves = 0;
+      let chosenHits = 0;
+      let chosenNet = holdDecayedNet;
+      let chosenBank = startEntry.bankTenths;
+      let chosenStatus = solved?.status ?? 'Optimal';
+      let chosenLabel = `Hold Squad & Auto-XI (GW ${horizonStart}–${maxPathEnd})`;
+      let chosenDesc =
+        'Holding transfers with optimal Auto-XI & captaincy beat all transfer paths on net xPts.';
+
+      if (solved && solvedNetDecayed >= holdDecayedNet && (!greedyBest || solvedNetDecayed >= greedyBest.netDecayed)) {
+        chosenPlans = solved.gwPlans;
+        chosenMoves = solved.totalMoves;
+        chosenHits = solved.totalHits;
+        chosenNet = solvedNetDecayed;
+        chosenBank = solved.remainingBankTenths;
+        chosenStatus = solved.status;
+        chosenLabel =
+          chosenMoves === 0
+            ? `Hold Squad & Auto-XI (GW ${horizonStart}–${maxPathEnd})`
+            : `Optimal ${gws.length}-GW Path (GW ${horizonStart}–${maxPathEnd})`;
+        chosenDesc =
+          'Jointly solves transfers, rolled FTs, hits, lineups & captaincy across the horizon (≤3/GW, ≤6 total).';
+      } else if (greedyBest && greedyBest.netDecayed > holdDecayedNet) {
+        chosenPlans = greedyBest.gwPlans;
+        chosenMoves = greedyBest.totalMoves;
+        chosenHits = greedyBest.totalHits;
+        chosenNet = greedyBest.netDecayed;
+        chosenBank = greedyBest.remainingBankTenths;
+        chosenStatus = 'Optimal';
+        chosenLabel = `Best 1-Move Path (GW ${horizonStart}–${maxPathEnd})`;
+        chosenDesc =
+          'Selected by dominance guard: 1-move path beat both Hold and the capped MILP incumbent.';
+      }
+
+      const objectiveNote =
+        [
+          constraints.riskMode !== 'balanced'
+            ? `Weighted by ${constraints.riskMode === 'shield' ? 'Shield' : 'Chase'} EO`
+            : undefined,
+          constraints.ftRollValue > 0
+            ? `End-horizon FT value ${constraints.ftRollValue.toFixed(1)}`
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined;
+
+      overallStatus = chosenStatus;
+      options = [
+        {
+          id: `path-${horizonStart}-${maxPathEnd}`,
+          label: chosenLabel,
+          description: chosenDesc,
+          gwPlans: chosenPlans,
+          totalMoves: chosenMoves,
+          totalHits: chosenHits,
+          netXPts: chosenNet,
+          baselineXPts: holdDecayedNet,
+          gainXPts: round2(Math.max(0, chosenNet - holdDecayedNet)),
+          objectiveNote,
+          remainingBankTenths: chosenBank,
+          status: chosenStatus,
+          solveTimeMs: elapsed,
+          poolSize,
+        },
+      ];
     } else if (mode === 'chip_advisor') {
       const entries: ChipAdvisorEntry[] = [];
       const evalGws = currentTimeline.slice(0, 5);
@@ -1878,7 +2154,7 @@ export async function solveOptimizer(
 
   const solveTimeMs = Math.round(performance.now() - startClock);
   console.log(
-    `[optimizer] mode=${mode} pool=${poolSize} status=${overallStatus} timeMs=${solveTimeMs}`
+    `[optimizer] mode=${mode} pool=${poolSize} status=${overallStatus} timeMs=${solveTimeMs} cacheHit=false`
   );
 
   return {
