@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildBaselineState,
   reconstructFreeTransfers,
   reconstructPlayerPrices,
 } from '@/engine/reconstruct';
+import { resolveTimeline } from '@/engine/timeline';
 import type {
   FplElement,
+  FplEntryInfo,
   FplHistoryCurrentRow,
   FplPick,
+  FplPicksResponse,
   FplTransferRecord,
   PositionId,
   UsedChipRecord,
@@ -174,5 +178,123 @@ describe('reconstructPlayerPrices', () => {
     expect(res[1].purchasePriceTenths).toBe(62);
     expect(res[1].sellingPriceTenths).toBe(62);
     expect(res[1].priceEstimated).toBe(true);
+  });
+});
+
+describe('buildBaselineState active Free Hit reversion', () => {
+  it('restores prior GW permanent squad and bank while keeping activeChipInCurrentGw = freehit', () => {
+    const elMap = new Map<number, FplElement>();
+    // Create 17 legal players: 1..15 permanent squad, 16..17 FH temp players
+    const positions: PositionId[] = [
+      1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 1, 2, 3, 4, 3, 4,
+    ];
+    for (let id = 1; id <= 17; id++) {
+      elMap.set(id, makeEl(id, 50, 0, positions[id - 1]));
+    }
+
+    const mkPick = (element: number, position: number, isCap = false, isVc = false): FplPick => ({
+      element,
+      position,
+      multiplier: position <= 11 ? (isCap ? 2 : 1) : 0,
+      is_captain: isCap,
+      is_vice_captain: isVc,
+      element_type: positions[element - 1],
+    });
+
+    const fhPicks: FplPicksResponse = {
+      active_chip: 'freehit',
+      entry_history: { ...row(16, 8), bank: 42 },
+      picks: [
+        mkPick(1, 1),
+        mkPick(2, 2),
+        mkPick(3, 3),
+        mkPick(4, 4),
+        mkPick(5, 5),
+        mkPick(16, 6, true), // temp FH captain
+        mkPick(7, 7),
+        mkPick(8, 8),
+        mkPick(9, 9),
+        mkPick(17, 10, false, true), // temp FH VC
+        mkPick(11, 11),
+        mkPick(12, 12),
+        mkPick(13, 13),
+        mkPick(14, 14),
+        mkPick(15, 15),
+      ],
+    };
+
+    const prevPermPicks: FplPicksResponse = {
+      active_chip: null,
+      entry_history: { ...row(15, 1), bank: 15 },
+      picks: [
+        mkPick(1, 1),
+        mkPick(2, 2),
+        mkPick(3, 3),
+        mkPick(4, 4),
+        mkPick(5, 5),
+        mkPick(6, 6, true),
+        mkPick(7, 7),
+        mkPick(8, 8),
+        mkPick(9, 9),
+        mkPick(10, 10, false, true),
+        mkPick(11, 11),
+        mkPick(12, 12),
+        mkPick(13, 13),
+        mkPick(14, 14),
+        mkPick(15, 15),
+      ],
+    };
+
+    const entry: FplEntryInfo = {
+      id: 777,
+      name: 'FH Test FC',
+      player_first_name: 'Test',
+      player_last_name: 'User',
+      summary_overall_points: 900,
+      summary_overall_rank: 50000,
+      last_deadline_bank: 42,
+      last_deadline_value: 1000,
+      last_deadline_total_transfers: 10,
+      current_event: 16,
+      started_event: 1,
+    };
+
+    const baseline = buildBaselineState({
+      entry,
+      history: {
+        current: [row(14, 0), row(15, 1), row(16, 8)],
+        chips: [{ name: 'freehit', event: 16, time: '2026-12-19T10:00:00Z' }],
+      },
+      transfers: [],
+      picksResponse: fhPicks,
+      revertedPicksResponse: prevPermPicks,
+      elements: elMap,
+      currentGw: 16,
+      nextGw: 17,
+      fetchedAt: 0,
+    });
+
+    // Squad, captaincy, and bank reverted to GW15 permanent state
+    expect(baseline.startingIds).toContain(6);
+    expect(baseline.startingIds).toContain(10);
+    expect(baseline.startingIds).not.toContain(16);
+    expect(baseline.startingIds).not.toContain(17);
+    expect(baseline.captainId).toBe(6);
+    expect(baseline.viceCaptainId).toBe(10);
+    expect(baseline.bankTenths).toBe(15);
+    // Active chip preserved so consecutive FH is blocked in GW17
+    expect(baseline.activeChipInCurrentGw).toBe('freehit');
+
+    const tl = resolveTimeline({
+      baseline,
+      overrides: { sellingPriceByPlayerId: {}, futurePriceDeltasByPlayerId: {} },
+      mutationsByGw: { 17: { transfers: [], chip: 'freehit' } },
+      elements: elMap,
+      fixtures: [],
+      horizonLength: 5,
+    });
+    expect(tl[0].chipAvailability.freehit.available).toBe(false);
+    expect(tl[0].chipAvailability.freehit.status).toBe('consecutive_freehit');
+    expect(tl[0].activeChip).toBeNull();
   });
 });

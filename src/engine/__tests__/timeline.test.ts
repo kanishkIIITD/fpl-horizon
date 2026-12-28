@@ -495,4 +495,40 @@ describe('resolveTimeline', () => {
     expect(timeline[0].activeChip).toBeNull();
     expect(timeline[0].validationErrors.some((e) => e.code === 'invalid_chip')).toBe(true);
   });
+
+  it('uses provided playerXPts map when passed and falls back cleanly when omitted', () => {
+    const elements = buildTestElements();
+    const baseline = buildBaseline();
+    const playerXPts = new Map<number, Map<number, number>>([
+      [13, new Map([[17, 11.2]])], // Captain overridden to 11.2
+      [8, new Map([[17, 0]])], // Minutes override 0
+    ]);
+
+    const withMap = resolveTimeline({
+      baseline,
+      overrides: emptyOverrides,
+      mutationsByGw: {},
+      elements,
+      fixtures: simpleFixtures,
+      horizonLength: 5,
+      playerXPts,
+    });
+    const withoutMap = resolveTimeline({
+      baseline,
+      overrides: emptyOverrides,
+      mutationsByGw: {},
+      elements,
+      fixtures: simpleFixtures,
+      horizonLength: 5,
+    });
+
+    expect(withMap[0].players[13].projectedPoints).toBe(11.2);
+    expect(withMap[0].players[8].projectedPoints).toBe(0);
+    // Unmapped starter falls back to estimatePlayerPoints
+    expect(withMap[0].players[1].projectedPoints).toBe(
+      withoutMap[0].players[1].projectedPoints
+    );
+    expect(withoutMap[0].players[13].projectedPoints).not.toBe(11.2);
+    expect(withoutMap[0].players[8].projectedPoints).toBeGreaterThan(0);
+  });
 });

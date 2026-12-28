@@ -98,6 +98,7 @@ function aggregateSnapshot({ gw, tier, exact, attempted, records }) {
   const ownedCounts = new Map();
   const capCounts = new Map();
   const tcCounts = new Map();
+  const eoSums = new Map();
   let sampleSize = 0;
 
   for (const picks of records) {
@@ -105,9 +106,11 @@ function aggregateSnapshot({ gw, tier, exact, attempted, records }) {
     sampleSize += 1;
     for (const p of picks) {
       const id = p.element;
+      const mult = Math.max(0, p.multiplier ?? 0);
       ownedCounts.set(id, (ownedCounts.get(id) ?? 0) + 1);
-      if (p.is_captain) {
-        if (p.multiplier >= 3) {
+      eoSums.set(id, (eoSums.get(id) ?? 0) + mult);
+      if (p.is_captain && mult >= 2) {
+        if (mult >= 3) {
           tcCounts.set(id, (tcCounts.get(id) ?? 0) + 1);
         } else {
           capCounts.set(id, (capCounts.get(id) ?? 0) + 1);
@@ -121,10 +124,11 @@ function aggregateSnapshot({ gw, tier, exact, attempted, records }) {
     for (const [id, owned] of ownedCounts.entries()) {
       const cap = capCounts.get(id) ?? 0;
       const tc = tcCounts.get(id) ?? 0;
+      const eoSum = eoSums.get(id) ?? 0;
       const ownPct = Math.round((owned / sampleSize) * 1000) / 10;
       const capPct = Math.round((cap / sampleSize) * 1000) / 10;
       const tcPct = Math.round((tc / sampleSize) * 1000) / 10;
-      const eoPct = Math.round(((owned + cap + 2 * tc) / sampleSize) * 1000) / 10;
+      const eoPct = Math.round((eoSum / sampleSize) * 1000) / 10;
       if (ownPct > 0 || eoPct > 0) {
         players[id] = { ownPct, capPct, tcPct, eoPct };
       }

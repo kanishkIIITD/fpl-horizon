@@ -267,6 +267,52 @@ interface LeagueStandingsResponse {
   };
 }
 
+/**
+ * Aggregates raw FPL manager picks arrays into Ownership %, active Captaincy %,
+ * and Active Effective Ownership (EO%) by summing `p.multiplier` across picks
+ * (benched players with multiplier 0 contribute 0% to Active EO).
+ */
+export function aggregatePicksToTemplateStats(
+  pickLists: Array<Array<{ element: number; is_captain: boolean; multiplier: number }> | null | undefined>
+): { sampleSize: number; players: Record<number, TemplatePlayerStat> } {
+  const ownedCounts = new Map<number, number>();
+  const captainCounts = new Map<number, number>();
+  const eoSums = new Map<number, number>();
+  let sampleSize = 0;
+
+  for (const picks of pickLists) {
+    if (!picks || picks.length === 0) continue;
+    sampleSize += 1;
+    for (const p of picks) {
+      ownedCounts.set(p.element, (ownedCounts.get(p.element) ?? 0) + 1);
+      if (p.is_captain && p.multiplier >= 2) {
+        captainCounts.set(p.element, (captainCounts.get(p.element) ?? 0) + 1);
+      }
+      eoSums.set(p.element, (eoSums.get(p.element) ?? 0) + Math.max(0, p.multiplier));
+    }
+  }
+
+  const players: Record<number, TemplatePlayerStat> = {};
+  if (sampleSize > 0) {
+    for (const [id, owned] of ownedCounts.entries()) {
+      const cap = captainCounts.get(id) ?? 0;
+      const eoSum = eoSums.get(id) ?? 0;
+      const ownershipPct = Math.round((owned / sampleSize) * 1000) / 10;
+      const captainPct = Math.round((cap / sampleSize) * 1000) / 10;
+      const eoPct = Math.round((eoSum / sampleSize) * 1000) / 10;
+      if (owned > 0 || cap > 0 || eoSum > 0) {
+        players[id] = {
+          playerId: id,
+          ownershipPct,
+          captainPct,
+          effectiveOwnershipPct: eoPct,
+        };
+      }
+    }
+  }
+  return { sampleSize, players };
+}
+
 export async function getTemplateSnapshot(
   tier: TemplateTier,
   requestedGw?: number
@@ -388,26 +434,9 @@ export async function getTemplateSnapshot(
         )
     );
 
-    const ownedCounts = new Map<number, number>();
-    const captainCounts = new Map<number, number>();
-    const tcCounts = new Map<number, number>();
-    let succeeded = 0;
-
-    for (const res of pickResults) {
-      const picks = res.data?.picks;
-      if (!picks || picks.length === 0) continue;
-      succeeded += 1;
-      for (const p of picks) {
-        ownedCounts.set(p.element, (ownedCounts.get(p.element) ?? 0) + 1);
-        if (p.is_captain) {
-          if (p.multiplier >= 3) {
-            tcCounts.set(p.element, (tcCounts.get(p.element) ?? 0) + 1);
-          } else {
-            captainCounts.set(p.element, (captainCounts.get(p.element) ?? 0) + 1);
-          }
-        }
-      }
-    }
+    const { sampleSize: succeeded, players } = aggregatePicksToTemplateStats(
+      pickResults.map((r) => r.data?.picks)
+    );
 
     const timeMs = Math.round(performance.now() - startClock);
     console.log(
@@ -419,25 +448,6 @@ export async function getTemplateSnapshot(
         503,
         `Template sampling throttled (only ${succeeded}/${MIN_VALID_SAMPLE} managers retrieved). Please try again shortly.`
       );
-    }
-
-    const players: Record<number, TemplatePlayerStat> = {};
-    for (const el of bootstrap.elements) {
-      const owned = ownedCounts.get(el.id) ?? 0;
-      const cap = captainCounts.get(el.id) ?? 0;
-      const tc = tcCounts.get(el.id) ?? 0;
-      const ownershipPct = Math.round((owned / succeeded) * 1000) / 10;
-      const captainPct = Math.round(((cap + tc) / succeeded) * 1000) / 10;
-      const eoPct =
-        Math.round(((owned + cap + 2 * tc) / succeeded) * 1000) / 10;
-      if (owned > 0 || cap > 0 || tc > 0) {
-        players[el.id] = {
-          playerId: el.id,
-          ownershipPct,
-          captainPct,
-          effectiveOwnershipPct: eoPct,
-        };
-      }
     }
 
     const snapshot: TemplateSnapshot = {

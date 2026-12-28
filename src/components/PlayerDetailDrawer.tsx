@@ -112,6 +112,9 @@ export function PlayerDetailDrawer({
     (s, gw) => s + (breakdownsByGw?.get(gw)?.totalXPts ?? 0),
     0
   );
+  const showSavesCol = gws.some(
+    (gw) => (breakdownsByGw?.get(gw)?.savePts ?? 0) > 0
+  );
   const isBenchOutfield =
     ownedContext !== undefined &&
     !ownedContext.isStarter &&
@@ -487,6 +490,9 @@ export function PlayerDetailDrawer({
                     <th className="px-1.5 py-1.5 text-right font-semibold">Att</th>
                     <th className="px-1.5 py-1.5 text-right font-semibold">CS</th>
                     <th className="px-1.5 py-1.5 text-right font-semibold">GC</th>
+                    {showSavesCol ? (
+                      <th className="px-1.5 py-1.5 text-right font-semibold">Sav</th>
+                    ) : null}
                     <th className="px-1.5 py-1.5 text-right font-semibold">DC</th>
                     <th className="px-1.5 py-1.5 text-right font-semibold">Bon</th>
                     <th className="px-2 py-1.5 text-right font-bold text-[var(--text-primary)]">
@@ -515,6 +521,9 @@ export function PlayerDetailDrawer({
                         <td className="px-1.5 py-1.5 text-right text-rose-600 dark:text-rose-400">
                           {b.goalsConcededPenalty !== 0 ? b.goalsConcededPenalty.toFixed(1) : '0.0'}
                         </td>
+                        {showSavesCol ? (
+                          <td className="px-1.5 py-1.5 text-right">{b.savePts.toFixed(1)}</td>
+                        ) : null}
                         <td className="px-1.5 py-1.5 text-right">{b.defConPts.toFixed(1)}</td>
                         <td className="px-1.5 py-1.5 text-right">{b.bonusPts.toFixed(1)}</td>
                         <td className="px-2 py-1.5 text-right font-bold text-emerald-600 dark:text-emerald-400">

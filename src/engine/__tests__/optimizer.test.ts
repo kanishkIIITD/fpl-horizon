@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { selectCaptainEligibleIds, solveOptimizer } from '@/engine/optimizer';
+import {
+  selectCandidatePool,
+  selectCaptainEligibleIds,
+  solveOptimizer,
+} from '@/engine/optimizer';
 import { buildHorizonProjections } from '@/engine/projections';
 import {
   validateClubLimit,
@@ -435,5 +439,294 @@ describe('HiGHS MILP Optimizer (all 5 modes + constraints + benchmarks)', () => 
     expect(wcEntries.length).toBeGreaterThanOrEqual(1);
     expect(wcEntries.some((c) => c.available && c.gainXPts >= 0)).toBe(true);
     expect(res.solveTimeMs).toBeLessThan(1500);
+  });
+
+  it('uses benchWeights[0] specifically for reserve GKP instead of outfield average', async () => {
+    // Compare benchWeights[0] = 0 vs 0.9 with generous budget on wildcard
+    const richBaseline: BaselineState = { ...baseline, bankTenths: 500 };
+    const zeroGkp = await solveOptimizer({
+      mode: 'wildcard',
+      elements,
+      teams,
+      fixtures,
+      baseline: richBaseline,
+      overrides,
+      mutationsByGw: {},
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        benchWeights: [0, 0.9, 0.9, 0.9],
+      },
+    });
+    const highGkp = await solveOptimizer({
+      mode: 'wildcard',
+      elements,
+      teams,
+      fixtures,
+      baseline: richBaseline,
+      overrides,
+      mutationsByGw: {},
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        benchWeights: [0.95, 0, 0, 0],
+      },
+    });
+    const resZero = elMap.get(zeroGkp.options[0].gwPlans[0].benchIds[0])!;
+    const resHigh = elMap.get(highGkp.options[0].gwPlans[0].benchIds[0])!;
+    expect(resZero.element_type).toBe(1);
+    expect(resHigh.element_type).toBe(1);
+    // High GKP bench weight should pick a reserve GKP at least as strong/expensive as zero weight
+    expect(resHigh.now_cost).toBeGreaterThanOrEqual(resZero.now_cost);
+    expect(resHigh.total_points).toBeGreaterThanOrEqual(resZero.total_points);
+  });
+
+  it('prices owned players at sellingPrice in multi_gw_path Free Hit when permPrevIdx === -1', async () => {
+    // Give every owned player stored value (now_cost = purchase + 20, sellingPrice = purchase + 10)
+    // and lock all 15 owned players with bank = 0. Keeping them MUST be feasible!
+    const storedPrices: BaselineState['pricesByPlayerId'] = {};
+    const ownedIds = [...baseline.startingIds, ...baseline.benchIds];
+    const inflatedElements = elements.map((el) => {
+      if (!ownedIds.includes(el.id)) return el;
+      const inflated = el.now_cost + 20;
+      storedPrices[el.id] = {
+        playerId: el.id,
+        purchasePriceTenths: el.now_cost,
+        currentPriceTenths: inflated,
+        sellingPriceTenths: el.now_cost + 10,
+        priceEstimated: false,
+      };
+      return { ...el, now_cost: inflated };
+    });
+
+    const fhBaseline: BaselineState = {
+      ...baseline,
+      bankTenths: 0,
+      pricesByPlayerId: storedPrices,
+    };
+
+    const res = await solveOptimizer({
+      mode: 'multi_gw_path',
+      elements: inflatedElements,
+      teams,
+      fixtures,
+      baseline: fhBaseline,
+      overrides,
+      mutationsByGw: {
+        17: { transfers: [], chip: 'freehit' },
+      },
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        lockedPlayerIds: ownedIds,
+      },
+    });
+    expect(res.status).not.toBe('Infeasible');
+    expect(res.options).toHaveLength(1);
+    const gw17Plan = res.options[0].gwPlans[0];
+    expect(gw17Plan.activeChip).toBe('freehit');
+    expect(gw17Plan.bankAfterTenths).toBeGreaterThanOrEqual(0);
+    expect([...gw17Plan.startingIds, ...gw17Plan.benchIds].sort((a, b) => a - b)).toEqual(
+      [...ownedIds].sort((a, b) => a - b)
+    );
+  });
+
+  it('keeps Dominance Guard consistent under shield and chase risk modes with transparent unweighted gainXPts', async () => {
+    const eoByPlayerId: Record<number, number> = {};
+    for (const el of elements) {
+      eoByPlayerId[el.id] = el.team <= 4 ? 140 : 8;
+    }
+
+    for (const riskMode of ['shield', 'chase'] as const) {
+      const res = await solveOptimizer({
+        mode: 'multi_gw_path',
+        elements,
+        teams,
+        fixtures,
+        baseline,
+        overrides,
+        mutationsByGw: {},
+        horizonLength: 5,
+        constraints: {
+          ...defaultConstraints,
+          riskMode,
+        },
+        eoByPlayerId,
+      });
+      expect(res.options).toHaveLength(1);
+      const opt = res.options[0];
+      expect(opt.gainXPts).toBeCloseTo(opt.netXPts - opt.baselineXPts, 2);
+      expect(opt.objectiveNote).toContain(riskMode === 'shield' ? 'Shield' : 'Chase');
+      for (const plan of opt.gwPlans) {
+        expect(validateSquadComposition([...plan.startingIds, ...plan.benchIds], elMap)).toEqual([]);
+        expect(validateClubLimit([...plan.startingIds, ...plan.benchIds], elMap)).toEqual([]);
+        expect(plan.bankAfterTenths).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('selectCandidatePool guarantees non-owned non-enabler candidates across all 4 positions', () => {
+    const ownedIds = [...baseline.startingIds, ...baseline.benchIds];
+    const ownedSet = new Set(ownedIds);
+    const proj = buildHorizonProjections(elements, teams, fixtures, 17, 21);
+    const pool = selectCandidatePool({
+      elements,
+      ownedIds,
+      lockedIds: [],
+      excludedIds: [],
+      gws: [17, 18, 19, 20, 21],
+      proj,
+      deltas: {},
+      maxSize: 56,
+      riskMode: 'balanced',
+    });
+
+    const minExpected: Record<PositionId, number> = { 1: 4, 2: 10, 3: 12, 4: 6 };
+    for (const pos of [1, 2, 3, 4] as PositionId[]) {
+      const nonOwned = pool.filter((e) => e.element_type === pos && !ownedSet.has(e.id));
+      // Pool adds up to 3 enablers + minExpected[pos] non-owned top candidates
+      expect(nonOwned.length).toBeGreaterThanOrEqual(minExpected[pos]);
+    }
+  });
+
+  it('suggest_transfers ranks candidates using riskMode weighting while keeping gainXPts unweighted', async () => {
+    const eoByPlayerId: Record<number, number> = {};
+    for (const el of elements) {
+      eoByPlayerId[el.id] = el.team <= 5 ? 160 : 5;
+    }
+
+    const res = await solveOptimizer({
+      mode: 'suggest_transfers',
+      elements,
+      teams,
+      fixtures,
+      baseline,
+      overrides,
+      mutationsByGw: {},
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        riskMode: 'shield',
+      },
+      eoByPlayerId,
+    });
+    expect(res.options.length).toBeGreaterThanOrEqual(3);
+    const roll = res.options.find((o) => o.totalMoves === 0)!;
+    expect(roll.gainXPts).toBe(0);
+    for (const opt of res.options) {
+      expect(opt.gainXPts).toBeCloseTo(opt.netXPts - opt.baselineXPts, 2);
+      expect(opt.objectiveNote).toContain('Shield');
+    }
+  });
+
+  it('does not penalize spending a use-it-or-lose-it 5th FT in the final GW of multi_gw_path', async () => {
+    // Give baseline 5 banked FT and high ftRollValue; spending 1 FT in final GW still yields 5 FT after
+    const fiveFtBaseline: BaselineState = {
+      ...baseline,
+      freeTransfers: 5,
+    };
+    const res = await solveOptimizer({
+      mode: 'multi_gw_path',
+      elements,
+      teams,
+      fixtures,
+      baseline: fiveFtBaseline,
+      overrides,
+      mutationsByGw: {},
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        ftRollValue: 3.0,
+      },
+    });
+    expect(res.options).toHaveLength(1);
+    const opt = res.options[0];
+    expect(opt.status).toBe('Optimal');
+    expect(opt.gainXPts).toBeGreaterThanOrEqual(0);
+    expect(opt.totalHits).toBe(0);
+  });
+
+  it('balanced-mode Dominance Guard preserves FT-rolling plan over greedy 1-move when ftRollValue justifies rolling', async () => {
+    // With WC in GW20 and FH in GW21, rolling 1 FT in GW17 yields 4 FTs entering GW22
+    // whereas greedy 1-move yields only 3 FTs — so ftRollValue=50 must strictly preserve Hold.
+    const res = await solveOptimizer({
+      mode: 'multi_gw_path',
+      elements,
+      teams,
+      fixtures,
+      baseline: { ...baseline, freeTransfers: 1 },
+      overrides,
+      mutationsByGw: {
+        20: { transfers: [], chip: 'wildcard' },
+        21: { transfers: [], chip: 'freehit' },
+      },
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        riskMode: 'balanced',
+        ftRollValue: 50.0,
+      },
+    });
+    expect(res.options).toHaveLength(1);
+    const opt = res.options[0];
+    expect(opt.status).toBe('Optimal');
+    // WC in GW20 can upgrade the squad for free with 0 non-chip moves in GW17..19
+    expect(opt.gwPlans[0].moves).toHaveLength(0);
+    expect(opt.gwPlans[4].freeTransfersAfter).toBe(4);
+    expect(opt.totalHits).toBe(0);
+  });
+
+  it('1-week no-cover Free Hit caps reserve GKP bench weight so backup GKP is not over-weighted', async () => {
+    const res = await solveOptimizer({
+      mode: 'free_hit',
+      elements,
+      teams,
+      fixtures,
+      baseline,
+      overrides,
+      mutationsByGw: {},
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        playingBenchCover: false,
+        benchWeights: [0.25, 0.15, 0.05, 0.02], // High GKP weight should still be capped to <= 0.005 on 1-wk no-cover FH
+      },
+    });
+    expect(res.options).toHaveLength(1);
+    const fhPlan = res.options[0].gwPlans[0];
+    const reserveGkp = elMap.get(fhPlan.benchIds[0])!;
+    expect(reserveGkp.element_type).toBe(1);
+    // Cheapest GKP in synthetic league is £4.0m (40)
+    expect(reserveGkp.now_cost).toBe(40);
+  });
+
+  it('credits rolled FTs cleanly when final GW of multi_gw_path uses Wildcard or Free Hit', async () => {
+    for (const chip of ['wildcard', 'freehit'] as const) {
+      const res = await solveOptimizer({
+        mode: 'multi_gw_path',
+        elements,
+        teams,
+        fixtures,
+        baseline: { ...baseline, freeTransfers: 2 },
+        overrides,
+        mutationsByGw: {
+          21: { transfers: [], chip },
+        },
+        horizonLength: 5,
+        constraints: {
+          ...defaultConstraints,
+          ftRollValue: 4.0,
+        },
+      });
+      expect(res.options).toHaveLength(1);
+      const opt = res.options[0];
+      expect(opt.status).toBe('Optimal');
+      const last = opt.gwPlans[opt.gwPlans.length - 1];
+      expect(last.gw).toBe(21);
+      expect(last.activeChip).toBe(chip);
+      // WC/FH retains exact saved FT count entering GW22
+      expect(last.freeTransfersAfter).toBe(last.freeTransfersBefore);
+      expect(last.freeTransfersAfter).toBeGreaterThanOrEqual(2);
+    }
   });
 });

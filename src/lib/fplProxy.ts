@@ -406,11 +406,31 @@ export async function getHydratedManager(
       bootstrap.elements.map((el) => [el.id, el])
     );
 
+    // If currentGw is an active Free Hit, fetch prior GW's permanent picks so nextGw
+    // starts from the reverting pre-FH squad & bank (falling back safely on error).
+    let revertedPicksResponse: FplPicksResponse | undefined;
+    if (
+      picksResponse.active_chip === 'freehit' &&
+      bootstrap.currentGw > Math.max(1, entry.started_event)
+    ) {
+      try {
+        const prev = await fetchJsonWithTimeout<FplPicksResponse>(
+          buildAllowedUrl({ kind: 'picks', entryId, gw: bootstrap.currentGw - 1 })
+        );
+        if (prev?.picks && prev.picks.length > 0) {
+          revertedPicksResponse = prev;
+        }
+      } catch {
+        // Fall back safely to picksResponse if prior GW lookup fails
+      }
+    }
+
     return buildBaselineState({
       entry,
       history,
       transfers: Array.isArray(transfers) ? transfers : [],
       picksResponse,
+      revertedPicksResponse,
       elements: elementsById,
       currentGw: bootstrap.currentGw,
       nextGw: bootstrap.nextGw,

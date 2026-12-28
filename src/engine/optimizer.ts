@@ -190,7 +190,7 @@ function pickViceCaptain(
   return cands[0] ?? startingIds[0];
 }
 
-function selectCandidatePool(params: {
+export function selectCandidatePool(params: {
   elements: FplElement[];
   ownedIds: number[];
   lockedIds: number[];
@@ -263,12 +263,20 @@ function selectCandidatePool(params: {
     for (const el of cheap) chosen.set(el.id, el);
   }
 
-  // 4. Fill remaining slots with positional quotas blending top xPts and top xPts/price
-  const quotas: Record<PositionId, number> = {
-    1: Math.max(4, Math.round(maxSize * 0.12)),
-    2: Math.max(12, Math.round(maxSize * 0.3)),
-    3: Math.max(16, Math.round(maxSize * 0.38)),
-    4: Math.max(10, Math.round(maxSize * 0.2)),
+  // 4. Add positional top-candidate quotas *after* owned & enablers so no position is starved
+  const preAddedCount = chosen.size;
+  const extraBudget = Math.max(0, maxSize - preAddedCount);
+  const minNonOwnedQuotas: Record<PositionId, number> = {
+    1: 4,
+    2: 10,
+    3: 12,
+    4: 6,
+  };
+  const shares: Record<PositionId, number> = {
+    1: 0.12,
+    2: 0.3,
+    3: 0.38,
+    4: 0.2,
   };
 
   for (const pos of [1, 2, 3, 4] as PositionId[]) {
@@ -282,10 +290,10 @@ function selectCandidatePool(params: {
 
     const byScore = [...remaining].sort((a, b) => b.score - a.score);
     const byPpm = [...remaining].sort((a, b) => b.ppm - a.ppm);
-    const currentPosCount = [...chosen.values()].filter(
-      (e) => e.element_type === pos
-    ).length;
-    const needed = Math.max(0, quotas[pos] - currentPosCount);
+    const needed = Math.max(
+      minNonOwnedQuotas[pos],
+      Math.round(extraBudget * shares[pos])
+    );
 
     let added = 0;
     let i = 0;
@@ -351,6 +359,66 @@ function getColumnValue(
     return typeof val === 'number' ? val : 0;
   }
   return 0;
+}
+
+function scorePlanWeightedObj(params: {
+  gwPlans: OptimizerGwPlan[];
+  proj: HorizonProjectionsResult;
+  elementsById: Map<number, FplElement>;
+  constraints: OptimizerRequest['constraints'];
+  eoByPlayerId?: Record<number, number>;
+  includeEndFt?: boolean;
+}): number {
+  const {
+    gwPlans,
+    proj,
+    elementsById,
+    constraints,
+    eoByPlayerId,
+    includeEndFt = true,
+  } = params;
+  let total = 0;
+  for (let t = 0; t < gwPlans.length; t++) {
+    const gp = gwPlans[t];
+    const chip = gp.activeChip;
+    const isBB = chip === 'bboost';
+    const isTC = chip === '3xc';
+    const capExtra = isTC ? 2 : 1;
+    const decay = Math.pow(constraints.horizonDecay, t);
+    const outfieldBenchFactor = isBB
+      ? 1.0
+      : (constraints.benchWeights[1] +
+          constraints.benchWeights[2] +
+          constraints.benchWeights[3]) /
+        3;
+    const gkpBenchFactor = isBB ? 1.0 : constraints.benchWeights[0];
+
+    for (const id of gp.startingIds) {
+      const el = elementsById.get(id);
+      if (!el) continue;
+      const raw = proj.playerXPts.get(id)?.get(gp.gw) ?? 0;
+      const w = applyRiskWeight(raw, el, constraints.riskMode, eoByPlayerId) * decay;
+      total += id === gp.captainId ? w * (1 + capExtra) : w;
+    }
+    for (const id of gp.benchIds) {
+      const el = elementsById.get(id);
+      if (!el) continue;
+      const raw = proj.playerXPts.get(id)?.get(gp.gw) ?? 0;
+      const w = applyRiskWeight(raw, el, constraints.riskMode, eoByPlayerId) * decay;
+      const bf = el.element_type === 1 ? gkpBenchFactor : outfieldBenchFactor;
+      total += bf * w;
+    }
+    total -= gp.hitPoints * decay;
+  }
+
+  const last = gwPlans[gwPlans.length - 1];
+  if (includeEndFt && last) {
+    total +=
+      constraints.ftRollValue *
+      Math.pow(constraints.horizonDecay, gwPlans.length - 1) *
+      last.freeTransfersAfter;
+  }
+  return round2(total);
 }
 
 /**
@@ -633,13 +701,20 @@ function solveSquadSelectionModel(params: {
     const isBB = chip === 'bboost';
     const isTC = chip === '3xc';
     const capExtra = isTC ? 2 : 1;
-    const benchFactor = isBB
+    const outfieldBenchFactor = isBB
       ? 1.0
       : gws.length === 1
         ? constraints.playingBenchCover
           ? 0.14
           : 0.015
         : (constraints.benchWeights[1] + constraints.benchWeights[2] + constraints.benchWeights[3]) / 3;
+    const gkpBenchFactor = isBB
+      ? 1.0
+      : gws.length === 1
+        ? constraints.playingBenchCover
+          ? constraints.benchWeights[0]
+          : Math.min(constraints.benchWeights[0], 0.005)
+        : constraints.benchWeights[0];
 
     const xTerms: Array<{ coef: number; varName: string }> = [];
     const cTerms: Array<{ coef: number; varName: string }> = [];
@@ -657,6 +732,7 @@ function solveSquadSelectionModel(params: {
       const id = el.id;
       const raw = proj.playerXPts.get(id)?.get(gw) ?? 0;
       const w = applyRiskWeight(raw, el, constraints.riskMode, eoByPlayerId) * decay;
+      const benchFactor = el.element_type === 1 ? gkpBenchFactor : outfieldBenchFactor;
       const xName = `x_${t}_${id}`;
       binaries.push(xName);
       xTerms.push({ coef: 1, varName: xName });
@@ -869,9 +945,10 @@ function solveMultiGwPath(params: {
     const isBB = chip === 'bboost';
     const isTC = chip === '3xc';
     const decay = Math.pow(constraints.horizonDecay, t);
-    const benchFactor = isBB
+    const outfieldBenchFactor = isBB
       ? 1.0
       : (constraints.benchWeights[1] + constraints.benchWeights[2] + constraints.benchWeights[3]) / 3;
+    const gkpBenchFactor = isBB ? 1.0 : constraints.benchWeights[0];
     const capExtra = isTC ? 2 : 1;
 
     const sTerms: Array<{ coef: number; varName: string }> = [];
@@ -944,6 +1021,7 @@ function solveMultiGwPath(params: {
 
       const raw = proj.playerXPts.get(id)?.get(gw) ?? 0;
       const w = applyRiskWeight(raw, el, constraints.riskMode, eoByPlayerId) * decay;
+      const benchFactor = el.element_type === 1 ? gkpBenchFactor : outfieldBenchFactor;
       objTerms.push({ coef: benchFactor * w, varName: sName });
       objTerms.push({ coef: (1 - benchFactor) * w, varName: xName });
       if (capEligible.has(id)) {
@@ -993,12 +1071,17 @@ function solveMultiGwPath(params: {
 
     if (isFH) {
       // FH budget = prev permanent bank + sum(sell_i * s_prev_i)
+      // When permPrevIdx === -1, price owned players at sellP and non-owned at buyP
+      // so keeping owned players with stored value is never overcharged by (buyP - sellP).
       const fhCostTerms: Array<{ coef: number; varName: string }> = [];
       for (const el of pool) {
         const buyP = buyPriceById.get(el.id) ?? el.now_cost;
         const sellP = sellPriceById.get(el.id) ?? el.now_cost;
-        fhCostTerms.push({ coef: buyP, varName: `s_${t}_${el.id}` });
-        if (permPrevIdx >= 0) {
+        if (permPrevIdx === -1) {
+          const effCost = ownedSet.has(el.id) ? sellP : buyP;
+          fhCostTerms.push({ coef: effCost, varName: `s_${t}_${el.id}` });
+        } else {
+          fhCostTerms.push({ coef: buyP, varName: `s_${t}_${el.id}` });
           fhCostTerms.push({ coef: -sellP, varName: `s_${permPrevIdx}_${el.id}` });
         }
       }
@@ -1015,6 +1098,12 @@ function solveMultiGwPath(params: {
 
       if (t + 1 < T) {
         lpCons.push(`ftr_${t}: ft_${t + 1} - ${ftName} = 0`);
+      } else {
+        objTerms.push({
+          coef:
+            constraints.ftRollValue * Math.pow(constraints.horizonDecay, T - 1),
+          varName: ftName,
+        });
       }
     } else {
       const bkName = `bk_${t}`;
@@ -1038,6 +1127,12 @@ function solveMultiGwPath(params: {
       if (isWC) {
         if (t + 1 < T) {
           lpCons.push(`ftr_${t}: ft_${t + 1} - ${ftName} = 0`);
+        } else {
+          objTerms.push({
+            coef:
+              constraints.ftRollValue * Math.pow(constraints.horizonDecay, T - 1),
+            varName: ftName,
+          });
         }
       } else {
         const freeUsed = `fu_${t}`;
@@ -1057,9 +1152,16 @@ function solveMultiGwPath(params: {
         if (t + 1 < T) {
           lpCons.push(`ftn_${t}: ft_${t + 1} - ${ftName} + ${freeUsed} <= 1`);
         } else {
-          // Value remaining FTs at end of horizon using user's ftRollValue
-          objTerms.push({ coef: constraints.ftRollValue * 0.5, varName: ftName });
-          objTerms.push({ coef: -constraints.ftRollValue * 0.5, varName: freeUsed });
+          // Model capped final-GW rollover (1..5) so spending a use-it-or-lose-it 5th FT is not penalized
+          const ftEnd = 'ft_end';
+          generals.push(ftEnd);
+          bounds.push(`1 <= ${ftEnd} <= ${MAX_FREE_TRANSFERS}`);
+          lpCons.push(`ftn_end: ${ftEnd} - ${ftName} + ${freeUsed} <= 1`);
+          objTerms.push({
+            coef:
+              constraints.ftRollValue * Math.pow(constraints.horizonDecay, T - 1),
+            varName: ftEnd,
+          });
         }
       }
       permPrevIdx = t;
@@ -1232,6 +1334,15 @@ export async function solveOptimizer(
   const horizonEnd = Math.min(TOTAL_GAMEWEEKS, horizonStart + horizonLength - 1);
   const targetGw = clamp(constraints.targetGw ?? horizonStart, horizonStart, horizonEnd);
 
+  const proj = buildHorizonProjections(
+    elements,
+    teams,
+    fixtures,
+    horizonStart,
+    horizonEnd,
+    constraints.minutesOverrides
+  );
+
   // Build baseline state entering targetGw (clearing mutations from targetGw onward)
   const priorMutations: Record<number, GameweekMutations | undefined> = {};
   for (let gw = horizonStart; gw < targetGw; gw++) {
@@ -1245,6 +1356,7 @@ export async function solveOptimizer(
     fixtures,
     teamsById,
     horizonLength,
+    playerXPts: proj.playerXPts,
   });
   const currentTimeline = resolveTimeline({
     baseline,
@@ -1254,6 +1366,7 @@ export async function solveOptimizer(
     fixtures,
     teamsById,
     horizonLength,
+    playerXPts: proj.playerXPts,
   });
 
   const entryGwData: ResolvedGameweek =
@@ -1275,15 +1388,6 @@ export async function solveOptimizer(
   const totalBudgetTenths =
     entryGwData.bankTenths +
     ownedIds.reduce((s, id) => s + (sellPriceById.get(id) ?? 0), 0);
-
-  const proj = buildHorizonProjections(
-    elements,
-    teams,
-    fixtures,
-    horizonStart,
-    horizonEnd,
-    constraints.minutesOverrides
-  );
 
   // Helper to compute baseline horizon xPts for comparison
   const computeBaselineScore = (gws: number[], chips: Map<number, ChipName | null>): number => {
@@ -1582,8 +1686,6 @@ export async function solveOptimizer(
         if (k === 0) {
           holdDecayedNet = exactNet;
         }
-        const rankObj = round2(exactNet + ftAfter * constraints.ftRollValue);
-
         const plansWithMeta = solved.gwPlans.map((p, idx) =>
           idx === 0
             ? {
@@ -1594,6 +1696,19 @@ export async function solveOptimizer(
                 projectedPointsNet: round2(p.projectedPointsRaw - hitPoints),
               }
             : p
+        );
+        const rankObj = round2(
+          (constraints.riskMode !== 'balanced'
+            ? scorePlanWeightedObj({
+                gwPlans: plansWithMeta,
+                proj,
+                elementsById,
+                constraints,
+                eoByPlayerId,
+                includeEndFt: false,
+              })
+            : exactNet) +
+            ftAfter * constraints.ftRollValue
         );
 
         candidates.push({
@@ -1662,23 +1777,37 @@ export async function solveOptimizer(
             0
           );
           const exactNet = round2(decayedPts - hitPoints);
+          const altPlansWithMeta = altSolved.gwPlans.map((p, idx) =>
+            idx === 0
+              ? {
+                  ...p,
+                  freeTransfersBefore: entryGwData.freeTransfers,
+                  freeTransfersAfter: ftAfter,
+                  hitPoints,
+                  projectedPointsNet: round2(p.projectedPointsRaw - hitPoints),
+                }
+              : p
+          );
+          const altRankObj = round2(
+            (constraints.riskMode !== 'balanced'
+              ? scorePlanWeightedObj({
+                  gwPlans: altPlansWithMeta,
+                  proj,
+                  elementsById,
+                  constraints,
+                  eoByPlayerId,
+                  includeEndFt: false,
+                })
+              : exactNet) +
+              ftAfter * constraints.ftRollValue
+          );
           candidates.push({
-            rankObj: round2(exactNet + ftAfter * constraints.ftRollValue),
+            rankObj: altRankObj,
             option: {
               id: `suggest-${targetGw}-k1-alt`,
               label: `Alt 1 Transfer${hitPoints > 0 ? ` (-${hitPoints})` : ' (Free)'}`,
               description: 'Second-best single transfer excluding top recommendation.',
-              gwPlans: altSolved.gwPlans.map((p, idx) =>
-                idx === 0
-                  ? {
-                      ...p,
-                      freeTransfersBefore: entryGwData.freeTransfers,
-                      freeTransfersAfter: ftAfter,
-                      hitPoints,
-                      projectedPointsNet: round2(p.projectedPointsRaw - hitPoints),
-                    }
-                  : p
-              ),
+              gwPlans: altPlansWithMeta,
               totalMoves: 1,
               totalHits: hitPoints,
               netXPts: exactNet,
@@ -1717,7 +1846,7 @@ export async function solveOptimizer(
         gws,
         proj,
         deltas: overrides.futurePriceDeltasByPlayerId,
-        maxSize: 48,
+        maxSize: 56,
         riskMode: constraints.riskMode,
         eoByPlayerId,
       });
@@ -1863,7 +1992,34 @@ export async function solveOptimizer(
           )
         : -Infinity;
 
-      // Hold-Baseline Dominance Guard: pick strictly highest net horizon xPts among Hold, Greedy-1, and HiGHS
+      // Always compare hold, greedyBest, and solved under the exact same MILP objective
+      // (in balanced mode applyRiskWeight is a no-op, so this aligns decayed XI + bench + hits + end-horizon FT value).
+      const holdCompare = scorePlanWeightedObj({
+        gwPlans: holdPlans,
+        proj,
+        elementsById,
+        constraints,
+        eoByPlayerId,
+      });
+      const solvedCompare = solved
+        ? scorePlanWeightedObj({
+            gwPlans: solved.gwPlans,
+            proj,
+            elementsById,
+            constraints,
+            eoByPlayerId,
+          })
+        : -Infinity;
+      const greedyCompare = greedyBest
+        ? scorePlanWeightedObj({
+            gwPlans: greedyBest.gwPlans,
+            proj,
+            elementsById,
+            constraints,
+            eoByPlayerId,
+          })
+        : -Infinity;
+
       let chosenPlans = holdPlans;
       let chosenMoves = 0;
       let chosenHits = 0;
@@ -1872,9 +2028,13 @@ export async function solveOptimizer(
       let chosenStatus = solved?.status ?? 'Optimal';
       let chosenLabel = `Hold Squad & Auto-XI (GW ${horizonStart}–${maxPathEnd})`;
       let chosenDesc =
-        'Holding transfers with optimal Auto-XI & captaincy beat all transfer paths on net xPts.';
+        'Holding transfers with optimal Auto-XI & captaincy beat all transfer paths on the active objective.';
 
-      if (solved && solvedNetDecayed >= holdDecayedNet && (!greedyBest || solvedNetDecayed >= greedyBest.netDecayed)) {
+      if (
+        solved &&
+        solvedCompare >= holdCompare &&
+        (!greedyBest || solvedCompare >= greedyCompare)
+      ) {
         chosenPlans = solved.gwPlans;
         chosenMoves = solved.totalMoves;
         chosenHits = solved.totalHits;
@@ -1887,7 +2047,7 @@ export async function solveOptimizer(
             : `Optimal ${gws.length}-GW Path (GW ${horizonStart}–${maxPathEnd})`;
         chosenDesc =
           'Jointly solves transfers, rolled FTs, hits, lineups & captaincy across the horizon (≤3/GW, ≤6 total).';
-      } else if (greedyBest && greedyBest.netDecayed > holdDecayedNet) {
+      } else if (greedyBest && greedyCompare > holdCompare) {
         chosenPlans = greedyBest.gwPlans;
         chosenMoves = greedyBest.totalMoves;
         chosenHits = greedyBest.totalHits;
@@ -1922,7 +2082,7 @@ export async function solveOptimizer(
           totalHits: chosenHits,
           netXPts: chosenNet,
           baselineXPts: holdDecayedNet,
-          gainXPts: round2(Math.max(0, chosenNet - holdDecayedNet)),
+          gainXPts: round2(chosenNet - holdDecayedNet),
           objectiveNote,
           remainingBankTenths: chosenBank,
           status: chosenStatus,

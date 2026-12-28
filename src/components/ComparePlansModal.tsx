@@ -38,6 +38,7 @@ function summarizePlan(
     fixtures,
     teamsById,
     horizonLength: 5,
+    playerXPts,
   });
   let totalXPts = 0;
   let totalHits = 0;

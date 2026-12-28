@@ -417,6 +417,7 @@ export interface ProjectionBreakdown {
   attackPts: number;
   cleanSheetPts: number;
   goalsConcededPenalty: number;
+  savePts: number;
   defConPts: number;
   bonusPts: number;
   totalXPts: number;

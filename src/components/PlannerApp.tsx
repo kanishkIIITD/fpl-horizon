@@ -249,20 +249,6 @@ export function PlannerApp() {
     [fixturesData, teamsById]
   );
 
-  const timeline = useMemo(() => {
-    if (!activePlan || !bootstrap || !fixturesData) return [];
-    return resolveTimeline({
-      baseline: activePlan.baseline,
-      overrides: activePlan.overrides,
-      mutationsByGw: activePlan.mutationsByGw,
-      elements: elementsById,
-      fixtures: fixturesData.fixtures,
-      teamsById,
-      horizonLength: activePlan.horizonLength,
-    });
-  }, [activePlan, bootstrap, fixturesData, elementsById, teamsById]);
-
-  const horizonGws = useMemo(() => timeline.map((g) => g.gw), [timeline]);
   const horizonStart = activePlan?.baseline.nextGw ?? bootstrap?.nextGw ?? 1;
   const horizonEnd = activePlan
     ? Math.min(38, activePlan.baseline.nextGw + activePlan.horizonLength - 1)
@@ -279,6 +265,22 @@ export function PlannerApp() {
       prefs.minutesOverrides
     );
   }, [bootstrap, fixturesData, horizonStart, horizonEnd, prefs.minutesOverrides]);
+
+  const timeline = useMemo(() => {
+    if (!activePlan || !bootstrap || !fixturesData) return [];
+    return resolveTimeline({
+      baseline: activePlan.baseline,
+      overrides: activePlan.overrides,
+      mutationsByGw: activePlan.mutationsByGw,
+      elements: elementsById,
+      fixtures: fixturesData.fixtures,
+      teamsById,
+      horizonLength: activePlan.horizonLength,
+      playerXPts: horizonProjections?.playerXPts,
+    });
+  }, [activePlan, bootstrap, fixturesData, elementsById, teamsById, horizonProjections]);
+
+  const horizonGws = useMemo(() => timeline.map((g) => g.gw), [timeline]);
 
   const currentGwData = useMemo(() => {
     if (timeline.length === 0) return null;

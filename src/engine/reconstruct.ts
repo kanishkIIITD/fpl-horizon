@@ -139,6 +139,7 @@ export function buildBaselineState(params: {
   history: FplEntryHistory;
   transfers: FplTransferRecord[];
   picksResponse: FplPicksResponse;
+  revertedPicksResponse?: FplPicksResponse;
   elements: Map<number, FplElement>;
   currentGw: number;
   nextGw: number;
@@ -149,13 +150,23 @@ export function buildBaselineState(params: {
     history,
     transfers,
     picksResponse,
+    revertedPicksResponse,
     elements,
     currentGw,
     nextGw,
     fetchedAt = Date.now(),
   } = params;
 
-  const sortedPicks = [...picksResponse.picks].sort(
+  // When currentGw is an active Free Hit and prior permanent picks are provided,
+  // revert the baseline squad & bank to pre-FH state while keeping activeChipInCurrentGw='freehit'.
+  const effectivePicksResponse =
+    picksResponse.active_chip === 'freehit' &&
+    revertedPicksResponse?.picks &&
+    revertedPicksResponse.picks.length > 0
+      ? revertedPicksResponse
+      : picksResponse;
+
+  const sortedPicks = [...effectivePicksResponse.picks].sort(
     (a, b) => a.position - b.position
   );
   const startingIds = sortedPicks
@@ -203,7 +214,7 @@ export function buildBaselineState(params: {
   );
 
   const bankTenths =
-    picksResponse.entry_history?.bank ?? entry.last_deadline_bank ?? 0;
+    effectivePicksResponse.entry_history?.bank ?? entry.last_deadline_bank ?? 0;
   const squadValueTenths = sortedPicks.reduce(
     (sum, p) => sum + (elements.get(p.element)?.now_cost ?? 0),
     0
