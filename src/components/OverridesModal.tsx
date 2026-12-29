@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { Minus, Plus, RotateCcw, X } from 'lucide-react';
 import { formatMoney, MAX_FREE_TRANSFERS, POSITION_SHORT } from '@/engine/constants';
 import { calculateSellingPrice } from '@/engine/rules';
+import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import type {
   BaselineState,
   FplElement,
@@ -38,6 +39,8 @@ export function OverridesModal({
   onAdjustPriceDelta,
   onResetAll,
 }: OverridesModalProps) {
+  useBodyScrollLock(open);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {

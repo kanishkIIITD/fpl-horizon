@@ -10,6 +10,7 @@ import {
   Crown,
   LayoutGrid,
   Loader2,
+  RefreshCw,
   Search,
   Sparkles,
   Star,
@@ -21,6 +22,8 @@ import { buildHorizonProjections } from '@/engine/projections';
 import { indexTeamFixtures } from '@/engine/rules';
 import { resolveTimeline } from '@/engine/timeline';
 import { extractEntryId } from '@/lib/fplVisuals';
+import { formatPlanSummary } from '@/lib/planSummary';
+import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import { defaultOptimizerPrefs, usePlannerStore } from '@/store/plannerStore';
 import { Header } from '@/components/Header';
 import { CommandLayers } from '@/components/CommandStrip';
@@ -60,6 +63,9 @@ export function PlannerApp() {
   const [marketDrawerOpen, setMarketDrawerOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [swapSourcePlayerId, setSwapSourcePlayerId] = useState<number | null>(null);
+  const [dismissedStalePlanIds, setDismissedStalePlanIds] = useState<
+    Record<string, boolean>
+  >({});
   const [marketSeed, setMarketSeed] = useState<{
     query: string;
     clubId: number | 'all';
@@ -170,7 +176,9 @@ export function PlannerApp() {
     usePlannerStore.persist.rehydrate();
   }, []);
 
-  // Close slide-over Market Drawer on Escape
+  // Close slide-over Market Drawer on Escape & lock background scroll while open
+  useBodyScrollLock(marketDrawerOpen);
+
   useEffect(() => {
     if (!marketDrawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -286,6 +294,66 @@ export function PlannerApp() {
     if (timeline.length === 0) return null;
     return timeline.find((g) => g.gw === activeGw) ?? timeline[0];
   }, [timeline, activeGw]);
+
+  const handleCopySummary = useCallback(async () => {
+    if (!activePlan || timeline.length === 0) return;
+    const text = formatPlanSummary({
+      planName: activePlan.name,
+      timeline,
+      elementsById,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Copied plan summary to clipboard.', 'ok');
+    } catch {
+      showToast('Could not copy summary — clipboard access blocked.', 'err');
+    }
+  }, [activePlan, timeline, elementsById, showToast]);
+
+  // Keyboard GW navigation ([ / ]) when no overlay is open and not typing
+  useEffect(() => {
+    if (
+      timeline.length <= 1 ||
+      inspectPlayerId !== null ||
+      overridesOpen ||
+      compareOpen ||
+      marketDrawerOpen
+    ) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== '[' && e.key !== ']') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      const curIdx = timeline.findIndex((g) => g.gw === (currentGwData?.gw ?? activeGw));
+      if (curIdx === -1) return;
+      const nextIdx = e.key === '[' ? curIdx - 1 : curIdx + 1;
+      if (nextIdx >= 0 && nextIdx < timeline.length) {
+        e.preventDefault();
+        setActiveGw(timeline[nextIdx].gw);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    timeline,
+    inspectPlayerId,
+    overridesOpen,
+    compareOpen,
+    marketDrawerOpen,
+    currentGwData?.gw,
+    activeGw,
+    setActiveGw,
+  ]);
 
   const nextDeadlineEvent = useMemo(() => {
     if (!bootstrap) return undefined;
@@ -409,7 +477,7 @@ export function PlannerApp() {
       for (const g of timeline) {
         currentSquadByGw[g.gw] = { startingIds: g.startingIds, benchIds: g.benchIds };
       }
-      applyOptimizerOption({ ...params, currentSquadByGw });
+      applyOptimizerOption({ ...params, currentSquadByGw, elementsById });
       showToast(
         params.forkName
           ? `Forked draft "${params.forkName}".`
@@ -418,7 +486,7 @@ export function PlannerApp() {
         !params.forkName
       );
     },
-    [timeline, applyOptimizerOption, showToast]
+    [timeline, elementsById, applyOptimizerOption, showToast]
   );
 
   const handleAutoPickXi = useCallback(async () => {
@@ -465,7 +533,12 @@ export function PlannerApp() {
           benchIds: currentGwData.benchIds,
         },
       };
-      applyOptimizerOption({ option: opt, mode: 'lineup', currentSquadByGw });
+      applyOptimizerOption({
+        option: opt,
+        mode: 'lineup',
+        currentSquadByGw,
+        elementsById,
+      });
       showToast(
         opt.gainXPts > 0.05
           ? `Optimal XI applied · +${opt.gainXPts.toFixed(1)} xPts`
@@ -478,7 +551,7 @@ export function PlannerApp() {
     } finally {
       setAutoPicking(false);
     }
-  }, [activePlan, currentGwData, prefs, templateSnapshot, applyOptimizerOption, showToast]);
+  }, [activePlan, currentGwData, prefs, templateSnapshot, elementsById, applyOptimizerOption, showToast]);
 
   const handleStartTransferOut = useCallback(
     (id: number) => {
@@ -664,7 +737,11 @@ export function PlannerApp() {
             timeline={timeline}
             elementsById={elementsById}
             onSelectGw={setActiveGw}
-            onUndoTransfer={removeTransfer}
+            onUndoTransfer={(gw, transferId) => {
+              removeTransfer(gw, transferId);
+              showToast('Transfer removed', 'ok', true);
+            }}
+            onCopySummary={handleCopySummary}
           />
         ) : rightTab === 'watchlist' ? (
           <Watchlist
@@ -728,6 +805,7 @@ export function PlannerApp() {
           setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1 }));
         }}
         onComparePlans={() => setCompareOpen(true)}
+        onCopySummary={handleCopySummary}
         onFeedback={showToast}
       />
 
@@ -861,12 +939,69 @@ export function PlannerApp() {
             }}
             onSelectGw={setActiveGw}
             onChangeHorizon={setHorizonLength}
-            onToggleChip={(chip) => toggleChip(currentGwData.gw, chip)}
+            onToggleChip={(chip) => {
+              toggleChip(currentGwData.gw, chip);
+              showToast('Chip updated', 'ok', true);
+            }}
             onAutoPickXi={handleAutoPickXi}
             onOpenOverrides={() => setOverridesOpen(true)}
-            onResetGw={() => resetGw(currentGwData.gw)}
-            onRemoveStaleTransfer={(id) => removeTransfer(currentGwData.gw, id)}
+            onResetGw={() => {
+              resetGw(currentGwData.gw);
+              showToast(`GW ${currentGwData.gw} reset`, 'ok', true);
+            }}
+            onRemoveStaleTransfer={(id) => {
+              removeTransfer(currentGwData.gw, id);
+              showToast('Stale transfer removed', 'ok', true);
+            }}
           />
+
+          {/* Stale-Gameweek Refresh Banner */}
+          {bootstrap.nextGw > activePlan.baseline.nextGw &&
+          !dismissedStalePlanIds[activePlan.id] ? (
+            <div className="mx-auto mt-2 w-full max-w-[1920px] px-4 xl:px-8">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    <strong>GW {bootstrap.nextGw}</strong> is now live — this plan is anchored to{' '}
+                    <strong>GW {activePlan.baseline.nextGw}</strong>.
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!activePlan.isDemo && loadingEntry}
+                    onClick={() =>
+                      activePlan.isDemo
+                        ? handleLoadDemo()
+                        : handleLoadTeamId(activePlan.entryId)
+                    }
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-amber-500/50 bg-[var(--bg-surface)] px-2.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 disabled:opacity-60 cursor-pointer"
+                  >
+                    {!activePlan.isDemo && loadingEntry ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {activePlan.isDemo ? 'Refresh Demo XI' : 'Refresh Live Squad'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDismissedStalePlanIds((prev) => ({
+                        ...prev,
+                        [activePlan.id]: true,
+                      }))
+                    }
+                    aria-label="Dismiss stale gameweek banner"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {/* Mobile Quick Switcher (< lg) */}
           <div className="mt-2 flex overflow-x-auto border-y border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 lg:hidden">

@@ -2,10 +2,12 @@
 
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { validateFormation } from '@/engine/rules';
 import { createId } from '@/lib/fplVisuals';
 import type {
   BaselineState,
   ChipName,
+  FplElement,
   GameweekMutations,
   LineupSwap,
   ManualOverrides,
@@ -115,27 +117,162 @@ function isValidSavedPlan(candidate: unknown): candidate is ExtendedSavedPlan {
   );
 }
 
+function findValidSwapOrder(
+  remOut: number[],
+  remIn: number[],
+  workingStarting: number[],
+  elementsById: Map<number, FplElement>
+): LineupSwap[] | null {
+  if (remOut.length === 0 || remIn.length === 0) {
+    return [];
+  }
+  const outId = remOut[0];
+  const sIdx = workingStarting.indexOf(outId);
+  if (sIdx === -1) return null;
+
+  for (let ii = 0; ii < remIn.length; ii++) {
+    const inId = remIn[ii];
+    const prev = workingStarting[sIdx];
+    workingStarting[sIdx] = inId;
+    if (validateFormation(workingStarting, elementsById).length === 0) {
+      const rest = findValidSwapOrder(
+        remOut.slice(1),
+        remIn.filter((_, idx) => idx !== ii),
+        workingStarting,
+        elementsById
+      );
+      if (rest) {
+        workingStarting[sIdx] = prev;
+        return [{ id: createId('sw'), starterId: outId, benchId: inId }, ...rest];
+      }
+    }
+    workingStarting[sIdx] = prev;
+  }
+
+  return null;
+}
+
 /**
- * Computes minimal starter<->bench swaps to transition from currentStarting/currentBench
- * to targetStarting/targetBench.
+ * Computes formation-safe starter<->bench swaps to transition from currentStarting/currentBench
+ * to targetStarting. When elementsById is provided:
+ * 1. Partitions GKP vs. outfield so a goalkeeper is never paired with an outfield player.
+ * 2. Emits any GKP<->GKP swap first.
+ * 3. Pairs same-position outfield swaps first, then picks remaining cross-position pairs such
+ *    that every intermediate formation passes validateFormation.
  */
-function computeLineupSwaps(
+export function computeLineupSwaps(
   currentStarting: number[],
   currentBench: number[],
-  targetStarting: number[]
+  targetStarting: number[],
+  elementsById?: Map<number, FplElement>
 ): LineupSwap[] {
   const targetStartSet = new Set(targetStarting);
   const toBench = currentStarting.filter((id) => !targetStartSet.has(id));
   const toStart = currentBench.filter((id) => targetStartSet.has(id));
   const swaps: LineupSwap[] = [];
-  const count = Math.min(toBench.length, toStart.length);
-  for (let i = 0; i < count; i++) {
-    swaps.push({
-      id: createId('sw'),
-      starterId: toBench[i],
-      benchId: toStart[i],
-    });
+
+  if (!elementsById || elementsById.size === 0) {
+    const count = Math.min(toBench.length, toStart.length);
+    for (let i = 0; i < count; i++) {
+      swaps.push({
+        id: createId('sw'),
+        starterId: toBench[i],
+        benchId: toStart[i],
+      });
+    }
+    return swaps;
   }
+
+  const isGkp = (id: number) => elementsById.get(id)?.element_type === 1;
+  const gkpOut = toBench.filter(isGkp);
+  const gkpIn = toStart.filter(isGkp);
+  const remOut = toBench.filter((id) => !isGkp(id));
+  const remIn = toStart.filter((id) => !isGkp(id));
+
+  const workingStarting = [...currentStarting];
+
+  // 1. Emit any GKP<->GKP swap first
+  const gkpCount = Math.min(gkpOut.length, gkpIn.length);
+  for (let i = 0; i < gkpCount; i++) {
+    const outId = gkpOut[i];
+    const inId = gkpIn[i];
+    const sIdx = workingStarting.indexOf(outId);
+    if (sIdx !== -1) workingStarting[sIdx] = inId;
+    swaps.push({ id: createId('sw'), starterId: outId, benchId: inId });
+  }
+
+  // 2. Greedily pair same-position outfield swaps first (keeps formation invariant)
+  for (let i = remOut.length - 1; i >= 0; i--) {
+    const outId = remOut[i];
+    const outPos = elementsById.get(outId)?.element_type;
+    const matchIdx = remIn.findIndex(
+      (inId) => elementsById.get(inId)?.element_type === outPos
+    );
+    if (matchIdx !== -1) {
+      const inId = remIn[matchIdx];
+      remOut.splice(i, 1);
+      remIn.splice(matchIdx, 1);
+      const sIdx = workingStarting.indexOf(outId);
+      if (sIdx !== -1) workingStarting[sIdx] = inId;
+      swaps.push({ id: createId('sw'), starterId: outId, benchId: inId });
+    }
+  }
+
+  // 3. Pair remaining cross-position swaps keeping every intermediate formation valid
+  while (remOut.length > 0 && remIn.length > 0) {
+    let pickedOutIdx = -1;
+    let pickedInIdx = -1;
+
+    for (let oi = 0; oi < remOut.length; oi++) {
+      const outId = remOut[oi];
+      const sIdx = workingStarting.indexOf(outId);
+      if (sIdx === -1) continue;
+
+      for (let ii = 0; ii < remIn.length; ii++) {
+        const inId = remIn[ii];
+        const prev = workingStarting[sIdx];
+        workingStarting[sIdx] = inId;
+        const valid =
+          validateFormation(workingStarting, elementsById).length === 0;
+        workingStarting[sIdx] = prev;
+        if (valid) {
+          pickedOutIdx = oi;
+          pickedInIdx = ii;
+          break;
+        }
+      }
+      if (pickedOutIdx !== -1) break;
+    }
+
+    if (pickedOutIdx === -1) {
+      const solved = findValidSwapOrder(
+        remOut,
+        remIn,
+        workingStarting,
+        elementsById
+      );
+      if (solved) {
+        swaps.push(...solved);
+        break;
+      }
+      // Defensive fallback if neither greedy nor backtracking found a legal sequence
+      swaps.push({
+        id: createId('sw'),
+        starterId: remOut[0],
+        benchId: remIn[0],
+      });
+      remOut.shift();
+      remIn.shift();
+      continue;
+    }
+
+    const outId = remOut.splice(pickedOutIdx, 1)[0];
+    const inId = remIn.splice(pickedInIdx, 1)[0];
+    const sIdx = workingStarting.indexOf(outId);
+    if (sIdx !== -1) workingStarting[sIdx] = inId;
+    swaps.push({ id: createId('sw'), starterId: outId, benchId: inId });
+  }
+
   return swaps;
 }
 
@@ -230,6 +367,7 @@ export interface PlannerStoreState {
     option: OptimizerCandidateOption;
     mode: OptimizerMode;
     currentSquadByGw: Record<number, { startingIds: number[]; benchIds: number[] }>;
+    elementsById?: Map<number, FplElement>;
     forkName?: string;
   }) => void;
 }
@@ -611,14 +749,27 @@ export const usePlannerStore = create<PlannerStoreState>()(
         }),
 
       removeTransfer: (gw, transferId) =>
-        set((state) =>
-          updateActivePlan(state, (plan) =>
-            updateGwMutations(plan, gw, (mut) => ({
-              ...mut,
-              transfers: mut.transfers.filter((t) => t.id !== transferId),
-            }))
-          )
-        ),
+        set((state) => {
+          const active = state.plans.find((p) => p.id === state.activePlanId);
+          const undoSnapshot: UndoSnapshot | null = active
+            ? {
+                planId: active.id,
+                label: 'Transfer removed',
+                mutationsByGw: JSON.parse(JSON.stringify(active.mutationsByGw)),
+                activeGw: state.activeGw,
+                createdAt: Date.now(),
+              }
+            : null;
+          return {
+            ...updateActivePlan(state, (plan) =>
+              updateGwMutations(plan, gw, (mut) => ({
+                ...mut,
+                transfers: mut.transfers.filter((t) => t.id !== transferId),
+              }))
+            ),
+            undoSnapshot,
+          };
+        }),
 
       swapLineupPlayers: (gw, idA, idB) =>
         set((state) => {
@@ -711,17 +862,40 @@ export const usePlannerStore = create<PlannerStoreState>()(
         }),
 
       toggleChip: (gw, chip) =>
-        set((state) =>
-          updateActivePlan(state, (plan) =>
-            updateGwMutations(plan, gw, (mut) => ({
-              ...mut,
-              chip: mut.chip === chip ? null : chip,
-            }))
-          )
-        ),
+        set((state) => {
+          const active = state.plans.find((p) => p.id === state.activePlanId);
+          const undoSnapshot: UndoSnapshot | null = active
+            ? {
+                planId: active.id,
+                label: 'Chip updated',
+                mutationsByGw: JSON.parse(JSON.stringify(active.mutationsByGw)),
+                activeGw: state.activeGw,
+                createdAt: Date.now(),
+              }
+            : null;
+          return {
+            ...updateActivePlan(state, (plan) =>
+              updateGwMutations(plan, gw, (mut) => ({
+                ...mut,
+                chip: mut.chip === chip ? null : chip,
+              }))
+            ),
+            undoSnapshot,
+          };
+        }),
 
       resetGw: (gw) =>
         set((state) => {
+          const active = state.plans.find((p) => p.id === state.activePlanId);
+          const undoSnapshot: UndoSnapshot | null = active
+            ? {
+                planId: active.id,
+                label: 'Gameweek reset',
+                mutationsByGw: JSON.parse(JSON.stringify(active.mutationsByGw)),
+                activeGw: state.activeGw,
+                createdAt: Date.now(),
+              }
+            : null;
           const updated = updateActivePlan(state, (plan) => {
             const next = { ...plan.mutationsByGw };
             delete next[gw];
@@ -731,6 +905,7 @@ export const usePlannerStore = create<PlannerStoreState>()(
             ...updated,
             selectedPlayerId: null,
             pendingTransferOutId: null,
+            undoSnapshot,
           };
         }),
 
@@ -894,7 +1069,13 @@ export const usePlannerStore = create<PlannerStoreState>()(
           }))
         ),
 
-      applyOptimizerOption: ({ option, mode, currentSquadByGw, forkName }) =>
+      applyOptimizerOption: ({
+        option,
+        mode,
+        currentSquadByGw,
+        elementsById,
+        forkName,
+      }) =>
         set((state) => {
           const source = state.plans.find((p) => p.id === state.activePlanId);
           if (!source || option.gwPlans.length === 0) return {};
@@ -938,7 +1119,12 @@ export const usePlannerStore = create<PlannerStoreState>()(
               const cur = currentSquadByGw[gp.gw];
               const existing = nextMuts[gp.gw] ?? emptyGwMutations();
               const swaps = cur
-                ? computeLineupSwaps(cur.startingIds, cur.benchIds, gp.startingIds)
+                ? computeLineupSwaps(
+                    cur.startingIds,
+                    cur.benchIds,
+                    gp.startingIds,
+                    elementsById
+                  )
                 : [];
               nextMuts[gp.gw] = {
                 ...existing,
@@ -976,7 +1162,12 @@ export const usePlannerStore = create<PlannerStoreState>()(
                 if (bIdx >= 0) postBench[bIdx] = m.inPlayerId;
               }
             }
-            const swaps = computeLineupSwaps(postStart, postBench, first.startingIds);
+            const swaps = computeLineupSwaps(
+              postStart,
+              postBench,
+              first.startingIds,
+              elementsById
+            );
 
             nextMuts[first.gw] = {
               transfers,
@@ -993,7 +1184,12 @@ export const usePlannerStore = create<PlannerStoreState>()(
               let carryBench = [...first.benchIds];
               for (let i = 1; i < option.gwPlans.length; i++) {
                 const gp = option.gwPlans[i];
-                const gwSwaps = computeLineupSwaps(carryStart, carryBench, gp.startingIds);
+                const gwSwaps = computeLineupSwaps(
+                  carryStart,
+                  carryBench,
+                  gp.startingIds,
+                  elementsById
+                );
                 const prevMut = nextMuts[gp.gw] ?? emptyGwMutations();
                 nextMuts[gp.gw] = {
                   ...prevMut,
@@ -1031,7 +1227,8 @@ export const usePlannerStore = create<PlannerStoreState>()(
               const swaps = computeLineupSwaps(
                 startAfterTr,
                 benchAfterTr,
-                gp.startingIds
+                gp.startingIds,
+                elementsById
               );
               const existingChip = nextMuts[gp.gw]?.chip ?? gp.activeChip ?? null;
               nextMuts[gp.gw] = {
@@ -1070,7 +1267,29 @@ export const usePlannerStore = create<PlannerStoreState>()(
       skipHydration: true,
       storage: createJSONStorage(() =>
         typeof window !== 'undefined'
-          ? window.localStorage
+          ? {
+              getItem: (key) => {
+                try {
+                  return window.localStorage.getItem(key);
+                } catch {
+                  return null;
+                }
+              },
+              setItem: (key, value) => {
+                try {
+                  window.localStorage.setItem(key, value);
+                } catch {
+                  // Gracefully ignore QuotaExceededError / storage errors
+                }
+              },
+              removeItem: (key) => {
+                try {
+                  window.localStorage.removeItem(key);
+                } catch {
+                  // ignore storage errors
+                }
+              },
+            }
           : {
               getItem: () => null,
               setItem: () => {},

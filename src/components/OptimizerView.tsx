@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -218,6 +218,14 @@ export function OptimizerView({
   const [constraintQuery, setConstraintQuery] = useState('');
   const [previewGwByOpt, setPreviewGwByOpt] = useState<Record<string, number>>({});
   const [expandedPitchOpt, setExpandedPitchOpt] = useState<Record<string, boolean>>({});
+  const abortRef = useRef<AbortController | null>(null);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const eoByPlayerId = useMemo(() => {
     if (!templateSnapshot) return undefined;
@@ -287,6 +295,11 @@ export function OptimizerView({
   }, [elements, constraintQuery]);
 
   const runSolver = async (mode: OptimizerMode, opts?: { allGws?: boolean }) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     setRunningMode(mode);
     setErrorByMode((prev) => {
       const next = { ...prev };
@@ -300,6 +313,7 @@ export function OptimizerView({
       const res = await fetch('/api/fpl/optimize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           mode,
           baseline,
@@ -324,6 +338,7 @@ export function OptimizerView({
       const body = (await res.json().catch(() => ({}))) as OptimizerResponse & {
         error?: string;
       };
+      if (reqId !== reqIdRef.current) return;
       if (!res.ok) {
         throw new Error(body.error || `Optimizer failed (HTTP ${res.status})`);
       }
@@ -335,12 +350,17 @@ export function OptimizerView({
         [mode]: { result: body, inputKey: keyAtRun },
       }));
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof Error && err.name === 'AbortError') return;
+      if (reqId !== reqIdRef.current) return;
       setErrorByMode((prev) => ({
         ...prev,
         [mode]: err instanceof Error ? err.message : 'Failed to run optimizer.',
       }));
     } finally {
-      setRunningMode(null);
+      if (reqId === reqIdRef.current) {
+        setRunningMode(null);
+      }
     }
   };
 

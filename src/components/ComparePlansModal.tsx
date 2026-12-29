@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { GitCompareArrows, X } from 'lucide-react';
 import { CHIP_LABELS, formatMoney, POSITION_SHORT } from '@/engine/constants';
 import { resolveTimeline } from '@/engine/timeline';
+import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import type { ExtendedSavedPlan } from '@/store/plannerStore';
 import type {
   ChipName,
@@ -86,6 +87,8 @@ export function ComparePlansModal({
   const [planBId, setPlanBId] = useState<string>(
     () => plans.find((p) => p.id !== (activePlanId ?? plans[0]?.id))?.id ?? plans[0]?.id ?? ''
   );
+
+  useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;

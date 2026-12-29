@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { formatMoney, POSITION_SHORT } from '@/engine/constants';
 import { getStatusMeta } from '@/lib/fplVisuals';
+import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import { ClubCrestImg, PlayerPhotoImg } from '@/components/FplAssets';
 import type {
   FplElement,
@@ -79,6 +80,8 @@ export function PlayerDetailDrawer({
   onToggleExclude,
   onSetMinutesOverride,
 }: PlayerDetailDrawerProps) {
+  useBodyScrollLock(Boolean(element));
+
   useEffect(() => {
     if (!element) return;
     const onKey = (e: KeyboardEvent) => {

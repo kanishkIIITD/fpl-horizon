@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, ArrowRight, RotateCcw, Undo2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ClipboardCopy, RotateCcw, Undo2, X } from 'lucide-react';
 import { CHIP_LABELS, formatMoney } from '@/engine/constants';
 import type { FplElement, ResolvedGameweek } from '@/types/fpl';
 
@@ -9,6 +9,7 @@ interface TransferLogProps {
   elementsById: Map<number, FplElement>;
   onSelectGw: (gw: number) => void;
   onUndoTransfer: (gw: number, transferId: string) => void;
+  onCopySummary?: () => void;
 }
 
 export function TransferLog({
@@ -16,6 +17,7 @@ export function TransferLog({
   elementsById,
   onSelectGw,
   onUndoTransfer,
+  onCopySummary,
 }: TransferLogProps) {
   const totalTransfers = timeline.reduce((s, g) => s + g.transfersUsed, 0);
   const totalHits = timeline.reduce((s, g) => s + g.hitPoints, 0);
@@ -24,39 +26,52 @@ export function TransferLog({
   return (
     <div className="flex h-full flex-col gap-2">
       {/* Summary Header */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-center">
-        <div>
-          <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
-            Transfers
+      <div className="flex items-center gap-1.5">
+        <div className="grid flex-1 grid-cols-3 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-center">
+          <div>
+            <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
+              Transfers
+            </div>
+            <div className="text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+              {totalTransfers}
+            </div>
           </div>
-          <div className="text-sm font-semibold tabular-nums text-[var(--text-primary)]">
-            {totalTransfers}
+          <div>
+            <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
+              Total Hits
+            </div>
+            <div
+              className={`text-sm font-semibold tabular-nums ${
+                totalHits > 0 ? 'text-rose-500' : 'text-[var(--text-primary)]'
+              }`}
+            >
+              {totalHits > 0 ? `-${totalHits}` : '0'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
+              Conflicts
+            </div>
+            <div
+              className={`text-sm font-semibold tabular-nums ${
+                totalConflicts > 0 ? 'text-amber-500' : 'text-emerald-500'
+              }`}
+            >
+              {totalConflicts}
+            </div>
           </div>
         </div>
-        <div>
-          <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
-            Total Hits
-          </div>
-          <div
-            className={`text-sm font-semibold tabular-nums ${
-              totalHits > 0 ? 'text-rose-500' : 'text-[var(--text-primary)]'
-            }`}
+        {onCopySummary ? (
+          <button
+            type="button"
+            onClick={onCopySummary}
+            title="Copy plan summary"
+            aria-label="Copy plan summary"
+            className="inline-flex h-full min-h-[52px] w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-emerald-500/50 hover:text-emerald-500 cursor-pointer transition-colors"
           >
-            {totalHits > 0 ? `-${totalHits}` : '0'}
-          </div>
-        </div>
-        <div>
-          <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
-            Conflicts
-          </div>
-          <div
-            className={`text-sm font-semibold tabular-nums ${
-              totalConflicts > 0 ? 'text-amber-500' : 'text-emerald-500'
-            }`}
-          >
-            {totalConflicts}
-          </div>
-        </div>
+            <ClipboardCopy className="h-4 w-4" />
+          </button>
+        ) : null}
       </div>
 
       {/* Per-GW Log */}
