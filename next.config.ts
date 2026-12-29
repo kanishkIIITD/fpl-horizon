@@ -4,10 +4,11 @@ const nextConfig: NextConfig = {
   /* config options here */
   serverExternalPackages: ["highs"],
   outputFileTracingIncludes: {
-    "/api/fpl/template": ["./data/snapshots/**/*"],
-    "/api/fpl/bootstrap": ["./data/form/**/*", "./data/odds/**/*"],
-    "/api/fpl/fixtures": ["./data/odds/**/*"],
-    "/api/fpl/optimize": ["./data/form/**/*", "./data/odds/**/*"],
+    "/api/fpl/template": ["./data/snapshots/**/*", "./data/fpl/**/*"],
+    "/api/fpl/bootstrap": ["./data/form/**/*", "./data/odds/**/*", "./data/fpl/**/*"],
+    "/api/fpl/fixtures": ["./data/odds/**/*", "./data/fpl/**/*"],
+    "/api/fpl/optimize": ["./data/form/**/*", "./data/odds/**/*", "./data/fpl/**/*"],
+    "/api/fpl/entry/[id]": ["./data/fpl/**/*"],
   },
   cacheComponents: true,
   partialPrefetching: true,

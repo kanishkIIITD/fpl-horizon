@@ -10,8 +10,9 @@ import type {
 } from '@/types/fpl';
 
 const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
-const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FPLHorizon/3.1';
+const PRIMARY_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const FALLBACK_USER_AGENT = 'FPLHorizon/2.0';
 
 const SNAPSHOT_DIR = path.join(process.cwd(), 'data', 'snapshots');
 const TMP_CACHE_DIR = path.join(os.tmpdir(), 'fpl-horizon-cache');
@@ -197,15 +198,21 @@ async function fetchWithRetry<T>(
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+        headers: {
+          'User-Agent': attempt === 0 ? PRIMARY_USER_AGENT : FALLBACK_USER_AGENT,
+          Accept: 'application/json',
+          'Accept-Language': 'en-GB,en;q=0.9',
+        },
         signal: controller.signal,
         cache: 'no-store',
       });
-      if (res.status === 429) {
-        rateLimited = true;
-        onRateLimit();
+      if (res.status === 403 || res.status === 429) {
+        if (res.status === 429) {
+          rateLimited = true;
+          onRateLimit();
+        }
         if (attempt === 0) {
-          await sleep(650 + Math.floor(Math.random() * 250));
+          await sleep(350 + Math.floor(Math.random() * 200));
           continue;
         }
         return { data: null, rateLimited };

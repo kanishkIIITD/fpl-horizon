@@ -350,8 +350,6 @@ export function buildClubMatchProjections(
     const odds = oddsByFixtureId?.[fx.id];
     let lambdaHome = lambdaHomeXg;
     let lambdaAway = lambdaAwayXg;
-    let csHome = clamp(Math.exp(-lambdaAwayXg), 0.03, 0.7);
-    let csAway = clamp(Math.exp(-lambdaHomeXg), 0.03, 0.7);
     let oddsBlended = false;
 
     if (odds) {
@@ -368,11 +366,13 @@ export function buildClubMatchProjections(
         0.25,
         3.5
       );
-      const dc = buildDixonColesMatrix(lambdaHome, lambdaAway);
-      csHome = clamp(dc.homeCs, 0.03, 0.72);
-      csAway = clamp(dc.awayCs, 0.03, 0.72);
       oddsBlended = true;
     }
+
+    // Use Dixon-Coles consistently for both odds-blended and xG-only fixtures
+    const dc = buildDixonColesMatrix(lambdaHome, lambdaAway);
+    const csHome = clamp(dc.homeCs, 0.03, 0.72);
+    const csAway = clamp(dc.awayCs, 0.03, 0.72);
 
     const homeTeam = teamsById.get(fx.team_h);
     const awayTeam = teamsById.get(fx.team_a);

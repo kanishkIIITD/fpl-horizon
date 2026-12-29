@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { buildBaselineState } from '@/engine/reconstruct';
 import { getRecentFormSnapshot } from '@/lib/formSnapshot';
 import { getOddsSnapshot } from '@/lib/oddsSnapshot';
@@ -21,8 +23,13 @@ import type {
 
 const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
 const REQUEST_TIMEOUT_MS = 10_000;
-const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FPLHorizon/1.0';
+const PRIMARY_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const FALLBACK_USER_AGENT = 'FPLHorizon/2.0';
+const RETRY_DELAY_MS = 350;
+
+const BUNDLED_BOOTSTRAP_PATH = path.join(process.cwd(), 'data', 'fpl', 'bootstrap.json');
+const BUNDLED_FIXTURES_PATH = path.join(process.cwd(), 'data', 'fpl', 'fixtures.json');
 
 export const BOOTSTRAP_TTL_MS = 10 * 60 * 1000;
 export const FIXTURES_TTL_MS = 15 * 60 * 1000;
@@ -95,52 +102,85 @@ function buildAllowedUrl(
   }
 }
 
-async function fetchJsonWithTimeout<T>(url: string): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-  try {
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-      cache: 'no-store',
-    });
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  options?: { revalidateSeconds?: number }
+): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const userAgent = attempt === 0 ? PRIMARY_USER_AGENT : FALLBACK_USER_AGENT;
 
-    if (res.status === 404) {
-      throw new FplUpstreamError(404, 'Resource not found on FPL API.');
-    }
-    if (res.status === 503) {
-      throw new FplUpstreamError(
-        503,
-        'The FPL game is currently updating. Please try again shortly.'
-      );
-    }
-    if (!res.ok) {
-      throw new FplUpstreamError(
-        res.status >= 500 ? 502 : res.status,
-        `Upstream FPL API error (HTTP ${res.status}).`
-      );
-    }
+    try {
+      const fetchInit: RequestInit & { next?: { revalidate: number } } = {
+        headers: {
+          'User-Agent': userAgent,
+          Accept: 'application/json',
+          'Accept-Language': 'en-GB,en;q=0.9',
+        },
+        signal: controller.signal,
+      };
+      if (options?.revalidateSeconds !== undefined) {
+        fetchInit.next = { revalidate: options.revalidateSeconds };
+      } else {
+        fetchInit.cache = 'no-store';
+      }
 
-    return (await res.json()) as T;
-  } catch (err) {
-    if (err instanceof FplUpstreamError) throw err;
-    if (err instanceof Error && err.name === 'AbortError') {
+      const res = await fetch(url, fetchInit);
+
+      if ((res.status === 403 || res.status === 429) && attempt === 0) {
+        await sleep(RETRY_DELAY_MS);
+        continue;
+      }
+
+      if (res.status === 403) {
+        throw new FplUpstreamError(
+          502,
+          'FPL API temporarily blocked the server request (HTTP 403). Please try again shortly.'
+        );
+      }
+      if (res.status === 404) {
+        throw new FplUpstreamError(404, 'Resource not found on FPL API.');
+      }
+      if (res.status === 503) {
+        throw new FplUpstreamError(
+          503,
+          'The FPL game is currently updating. Please try again shortly.'
+        );
+      }
+      if (!res.ok) {
+        throw new FplUpstreamError(
+          res.status >= 500 ? 502 : res.status,
+          `Upstream FPL API error (HTTP ${res.status}).`
+        );
+      }
+
+      return (await res.json()) as T;
+    } catch (err) {
+      if (err instanceof FplUpstreamError) throw err;
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new FplUpstreamError(
+          504,
+          'Timed out waiting for the official FPL API.'
+        );
+      }
       throw new FplUpstreamError(
-        504,
-        'Timed out waiting for the official FPL API.'
+        502,
+        'Unable to reach the official FPL API. Please check connectivity and try again.'
       );
+    } finally {
+      clearTimeout(timeout);
     }
-    throw new FplUpstreamError(
-      502,
-      'Unable to reach the official FPL API. Please check connectivity and try again.'
-    );
-  } finally {
-    clearTimeout(timeout);
   }
+
+  throw new FplUpstreamError(
+    502,
+    'FPL API temporarily blocked the server request (HTTP 403). Please try again shortly.'
+  );
 }
 
 async function getCached<T>(
@@ -164,12 +204,52 @@ async function getCached<T>(
       cacheStore.set(key, { data, expiresAt: Date.now() + ttlMs });
       return data;
     })
+    .catch((err) => {
+      // Stale-while-error: preserve and serve last known good in-memory value
+      if (hit) {
+        console.warn(`[fplProxy] serving stale in-memory cache for "${key}"`);
+        return hit.data as T;
+      }
+      throw err;
+    })
     .finally(() => {
       inFlightStore.delete(key);
     });
 
   inFlightStore.set(key, promise);
   return promise;
+}
+
+async function readBundledBootstrapSnapshot(): Promise<FplBootstrapPayload | null> {
+  try {
+    const raw = await fs.readFile(BUNDLED_BOOTSTRAP_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<FplBootstrapPayload>;
+    if (
+      !parsed ||
+      !Array.isArray(parsed.elements) ||
+      !Array.isArray(parsed.teams) ||
+      !Array.isArray(parsed.events) ||
+      parsed.elements.length === 0
+    ) {
+      return null;
+    }
+    return parsed as FplBootstrapPayload;
+  } catch {
+    return null;
+  }
+}
+
+async function readBundledFixturesSnapshot(): Promise<FplFixturesPayload | null> {
+  try {
+    const raw = await fs.readFile(BUNDLED_FIXTURES_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<FplFixturesPayload>;
+    if (!parsed || !Array.isArray(parsed.fixtures) || parsed.fixtures.length === 0) {
+      return null;
+    }
+    return parsed as FplFixturesPayload;
+  } catch {
+    return null;
+  }
 }
 
 interface RawBootstrap {
@@ -330,29 +410,56 @@ function slimBootstrap(raw: RawBootstrap): FplBootstrapPayload {
   };
 }
 
+export function getLastFinishedGw(events: FplEvent[]): number {
+  let last = 0;
+  for (const e of events) {
+    if (e.finished && e.id > last) {
+      last = e.id;
+    }
+  }
+  return last;
+}
+
 export async function getBootstrapData(): Promise<FplBootstrapPayload> {
   return getCached('bootstrap', BOOTSTRAP_TTL_MS, async () => {
-    const raw = await fetchJsonWithTimeout<RawBootstrap>(
-      buildAllowedUrl({ kind: 'bootstrap' })
-    );
-    const slim = slimBootstrap(raw);
-
-    // Non-fatal attachment of rolling 6-GW exponentially weighted form
+    let slim: FplBootstrapPayload;
     try {
-      const fxPayload = await getFixturesData();
-      const formMap = await getRecentFormSnapshot(
-        slim.currentGw,
-        slim.elements,
-        fxPayload.fixtures
+      const raw = await fetchJsonWithTimeout<RawBootstrap>(
+        buildAllowedUrl({ kind: 'bootstrap' }),
+        { revalidateSeconds: 600 }
       );
-      if (Object.keys(formMap).length > 0) {
-        for (const el of slim.elements) {
-          const rf = formMap[el.id];
-          if (rf) el.recentForm = rf;
-        }
+      slim = slimBootstrap(raw);
+    } catch (err) {
+      const stale = cacheStore.get('bootstrap');
+      if (stale) {
+        console.warn('[fplProxy] serving stale in-memory bootstrap cache');
+        return stale.data as FplBootstrapPayload;
       }
-    } catch {
-      // Never fail /api/fpl/bootstrap if rolling form enrichment fails
+      const fallback = await readBundledBootstrapSnapshot();
+      if (!fallback) throw err;
+      console.warn('[fplProxy] falling back to bundled bootstrap snapshot');
+      slim = fallback;
+    }
+
+    // Non-fatal attachment of rolling 6-GW exponentially weighted form (finished GWs only)
+    const lastFinishedGw = getLastFinishedGw(slim.events);
+    if (lastFinishedGw >= 1) {
+      try {
+        const fxPayload = await getFixturesData();
+        const formMap = await getRecentFormSnapshot(
+          lastFinishedGw,
+          slim.elements,
+          fxPayload.fixtures
+        );
+        if (Object.keys(formMap).length > 0) {
+          for (const el of slim.elements) {
+            const rf = formMap[el.id];
+            if (rf) el.recentForm = rf;
+          }
+        }
+      } catch {
+        // Never fail /api/fpl/bootstrap if rolling form enrichment fails
+      }
     }
 
     return slim;
@@ -361,24 +468,41 @@ export async function getBootstrapData(): Promise<FplBootstrapPayload> {
 
 export async function getFixturesData(): Promise<FplFixturesPayload> {
   return getCached('fixtures', FIXTURES_TTL_MS, async () => {
-    const raw = await fetchJsonWithTimeout<Array<Record<string, unknown>>>(
-      buildAllowedUrl({ kind: 'fixtures' })
-    );
-    const fixtures: FplFixture[] = raw.map((f) => ({
-      id: Number(f.id),
-      event: f.event === null || f.event === undefined ? null : Number(f.event),
-      team_h: Number(f.team_h),
-      team_a: Number(f.team_a),
-      team_h_difficulty: Number(f.team_h_difficulty ?? 3),
-      team_a_difficulty: Number(f.team_a_difficulty ?? 3),
-      kickoff_time:
-        f.kickoff_time === null || f.kickoff_time === undefined
-          ? null
-          : String(f.kickoff_time),
-      finished: Boolean(f.finished),
-    }));
+    let fixtures: FplFixture[];
+    let fetchedAt: number;
+    try {
+      const raw = await fetchJsonWithTimeout<Array<Record<string, unknown>>>(
+        buildAllowedUrl({ kind: 'fixtures' }),
+        { revalidateSeconds: 900 }
+      );
+      fixtures = raw.map((f) => ({
+        id: Number(f.id),
+        event: f.event === null || f.event === undefined ? null : Number(f.event),
+        team_h: Number(f.team_h),
+        team_a: Number(f.team_a),
+        team_h_difficulty: Number(f.team_h_difficulty ?? 3),
+        team_a_difficulty: Number(f.team_a_difficulty ?? 3),
+        kickoff_time:
+          f.kickoff_time === null || f.kickoff_time === undefined
+            ? null
+            : String(f.kickoff_time),
+        finished: Boolean(f.finished),
+      }));
+      fetchedAt = Date.now();
+    } catch (err) {
+      const stale = cacheStore.get('fixtures');
+      if (stale) {
+        console.warn('[fplProxy] serving stale in-memory fixtures cache');
+        return stale.data as FplFixturesPayload;
+      }
+      const fallback = await readBundledFixturesSnapshot();
+      if (!fallback) throw err;
+      console.warn('[fplProxy] falling back to bundled fixtures snapshot');
+      fixtures = fallback.fixtures;
+      fetchedAt = fallback.fetchedAt ?? Date.now();
+    }
     const oddsByFixtureId = await getOddsSnapshot();
-    return { fixtures, oddsByFixtureId, fetchedAt: Date.now() };
+    return { fixtures, oddsByFixtureId, fetchedAt };
   });
 }
 

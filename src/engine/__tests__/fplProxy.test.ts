@@ -1,0 +1,168 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  FplUpstreamError,
+  getBootstrapData,
+  getFixturesData,
+  getHydratedManager,
+  getLastFinishedGw,
+} from '@/lib/fplProxy';
+import type { FplEvent } from '@/types/fpl';
+
+function makeEvent(id: number, overrides: Partial<FplEvent> = {}): FplEvent {
+  return {
+    id,
+    name: `Gameweek ${id}`,
+    deadline_time: '2026-12-26T11:00:00Z',
+    deadline_time_epoch: 1798282800,
+    finished: false,
+    data_checked: false,
+    is_previous: false,
+    is_current: false,
+    is_next: false,
+    average_entry_score: 0,
+    highest_score: null,
+    ...overrides,
+  };
+}
+
+describe('getLastFinishedGw', () => {
+  it('returns 17 when GW18 is active (is_current=true, finished=false)', () => {
+    const events: FplEvent[] = [
+      makeEvent(16, { finished: true, is_previous: true }),
+      makeEvent(17, { finished: true }),
+      makeEvent(18, { is_current: true, finished: false }),
+      makeEvent(19, { is_next: true, finished: false }),
+    ];
+    expect(getLastFinishedGw(events)).toBe(17);
+  });
+
+  it('returns 18 once GW18 is marked finished=true', () => {
+    const events: FplEvent[] = [
+      makeEvent(17, { finished: true, is_previous: true }),
+      makeEvent(18, { is_current: true, finished: true }),
+      makeEvent(19, { is_next: true, finished: false }),
+    ];
+    expect(getLastFinishedGw(events)).toBe(18);
+  });
+
+  it('returns 0 before GW1 finishes', () => {
+    const events: FplEvent[] = [
+      makeEvent(1, { is_next: true, finished: false }),
+      makeEvent(2, { finished: false }),
+    ];
+    expect(getLastFinishedGw(events)).toBe(0);
+    expect(getLastFinishedGw([])).toBe(0);
+  });
+});
+
+describe('fplProxy 403 retry, 502 mapping, stale-while-error, and bundled snapshot fallback', () => {
+  const clearProxyCaches = () => {
+    const g = globalThis as typeof globalThis & {
+      __fplHorizonCache?: Map<string, { data: unknown; expiresAt: number }>;
+      __fplHorizonInFlight?: Map<string, Promise<unknown>>;
+    };
+    g.__fplHorizonCache?.clear();
+    g.__fplHorizonInFlight?.clear();
+  };
+
+  afterEach(() => {
+    clearProxyCaches();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('retries once on upstream 403 with fallback User-Agent and maps to HTTP 502 when no fallback exists', async () => {
+    clearProxyCaches();
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('blocked', { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Warm bootstrap cache so getHydratedManager hits the live entry endpoint directly
+    const g = globalThis as typeof globalThis & {
+      __fplHorizonCache?: Map<string, { data: unknown; expiresAt: number }>;
+    };
+    g.__fplHorizonCache?.set('bootstrap', {
+      expiresAt: Date.now() + 60_000,
+      data: {
+        elements: [],
+        teams: [],
+        events: [makeEvent(17, { is_current: true, finished: true })],
+        element_types: [],
+        currentGw: 17,
+        nextGw: 18,
+        total_players: 1000,
+        fetchedAt: Date.now(),
+      },
+    });
+
+    await expect(getHydratedManager(123456)).rejects.toMatchObject({
+      name: 'FplUpstreamError',
+      status: 502,
+      message: 'FPL API temporarily blocked the server request (HTTP 403). Please try again shortly.',
+    });
+
+    // At least one endpoint attempted twice (initial 403 + retry with minimal fallback UA)
+    const calls = fetchMock.mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    const entryCalls = calls.filter((c) => String(c[0]).endsWith('/entry/123456/'));
+    expect(entryCalls).toHaveLength(2);
+    const firstHeaders = (entryCalls[0][1] as RequestInit).headers as Record<string, string>;
+    const secondHeaders = (entryCalls[1][1] as RequestInit).headers as Record<string, string>;
+    expect(firstHeaders['User-Agent']).not.toBe(secondHeaders['User-Agent']);
+    expect(secondHeaders['User-Agent']).toBe('FPLHorizon/2.0');
+  });
+
+  it('falls back cleanly to bundled data/fpl/*.json when live fetch returns 403 or 503', async () => {
+    clearProxyCaches();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string) =>
+        new Response('blocked', { status: String(url).includes('fixtures') ? 503 : 403 })
+      )
+    );
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const bs = await getBootstrapData();
+    const fx = await getFixturesData();
+
+    expect(bs.elements.length).toBeGreaterThan(0);
+    expect(bs.teams.length).toBe(20);
+    expect(fx.fixtures.length).toBeGreaterThan(0);
+    expect(warnSpy).toHaveBeenCalledWith('[fplProxy] falling back to bundled bootstrap snapshot');
+    expect(warnSpy).toHaveBeenCalledWith('[fplProxy] falling back to bundled fixtures snapshot');
+  });
+
+  it('serves stale in-memory cache on upstream failure instead of throwing', async () => {
+    clearProxyCaches();
+    const g = globalThis as typeof globalThis & {
+      __fplHorizonCache?: Map<string, { data: unknown; expiresAt: number }>;
+    };
+    const stalePayload = {
+      fixtures: [
+        {
+          id: 999,
+          event: 18,
+          team_h: 1,
+          team_a: 2,
+          team_h_difficulty: 3,
+          team_a_difficulty: 3,
+          kickoff_time: null,
+          finished: false,
+        },
+      ],
+      fetchedAt: 12345,
+    };
+    g.__fplHorizonCache?.set('fixtures', {
+      expiresAt: Date.now() - 1000, // expired
+      data: stalePayload,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => new Response('down', { status: 503 }))
+    );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fx = await getFixturesData();
+    expect(fx).toEqual(stalePayload);
+    expect(FplUpstreamError).toBeDefined();
+  });
+});

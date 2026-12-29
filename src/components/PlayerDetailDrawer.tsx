@@ -473,9 +473,23 @@ export function PlayerDetailDrawer({
                   value: horizonTotal.toFixed(1),
                   tone: 'text-emerald-600 dark:text-emerald-400',
                 },
+                ...(element.recentForm
+                  ? [
+                      {
+                        label: '6-GW Play',
+                        value:
+                          element.recentForm.ewmPlayRate !== undefined &&
+                          element.recentForm.ewmMinsWhenPlayed !== undefined
+                            ? `${Math.round(element.recentForm.ewmPlayRate * 100)}% · ${Math.round(element.recentForm.ewmMinsWhenPlayed)}m`
+                            : `${Math.round(element.recentForm.ewmMins)}m`,
+                        title: `Last ${element.recentForm.gwsIncluded} GWs (EWM): ${Math.round((element.recentForm.ewmPlayRate ?? 0) * 100)}% play rate, ${Math.round(element.recentForm.ewmMinsWhenPlayed ?? element.recentForm.ewmMins)} mins when played (${element.recentForm.recentMinutes} total mins).`,
+                      },
+                    ]
+                  : []),
               ].map((stat) => (
                 <div
                   key={stat.label}
+                  title={'title' in stat ? stat.title : undefined}
                   className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1.5"
                 >
                   <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">

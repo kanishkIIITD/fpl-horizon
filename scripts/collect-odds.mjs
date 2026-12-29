@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeBundledFplSnapshots } from './write-fpl-snapshots.mjs';
 
 const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
 const ODDS_API_URL =
@@ -444,6 +445,7 @@ async function main() {
   console.log(
     `[collect-odds] wrote data/odds/latest.json (${matched} fixtures matched, timeMs=${Math.round(performance.now() - t0)})`
   );
+  await writeBundledFplSnapshots(bs, fplFixtures, '[collect-odds]');
 }
 
 main().catch((err) => {

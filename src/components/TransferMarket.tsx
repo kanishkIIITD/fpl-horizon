@@ -23,6 +23,7 @@ import type {
   ManualOverrides,
   PlayerFixturePill,
   PositionId,
+  ProjectionBreakdown,
   ResolvedGameweek,
   TemplateSnapshot,
 } from '@/types/fpl';
@@ -49,6 +50,7 @@ interface TransferMarketProps {
   overrides: ManualOverrides;
   fixtureIndex: Map<number, Map<number, PlayerFixturePill[]>>;
   playerXPts: Map<number, Map<number, number>>;
+  playerBreakdowns?: Map<number, Map<number, ProjectionBreakdown>>;
   templateSnapshot: TemplateSnapshot | null;
   pendingTransferOutId: number | null;
   watchlistIds: number[];
@@ -69,6 +71,7 @@ export function TransferMarket({
   overrides,
   fixtureIndex,
   playerXPts,
+  playerBreakdowns,
   templateSnapshot,
   pendingTransferOutId,
   watchlistIds,
@@ -427,6 +430,11 @@ export function TransferMarket({
               el.corners_and_indirect_freekicks_order === 1 ? 'C' : '',
               el.direct_freekicks_order === 1 ? 'F' : '',
             ].filter(Boolean);
+            const br = playerBreakdowns?.get(el.id)?.get(gwData.gw);
+            const xgDeltaPct =
+              br?.xgShareMult !== undefined && Math.abs(br.xgShareMult - 1) >= 0.02
+                ? Math.round((br.xgShareMult - 1) * 100)
+                : null;
 
             const countAfterSwap =
               (clubCounts.get(el.team) ?? 0) -
@@ -467,6 +475,26 @@ export function TransferMarket({
                       {sp.length > 0 ? (
                         <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[8px] font-bold text-amber-600 dark:text-amber-300 leading-none">
                           {sp.join('')}
+                        </span>
+                      ) : null}
+                      {br?.promotedPenaltyTaker ? (
+                        <span
+                          className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8px] font-bold text-amber-700 dark:text-amber-300 leading-none"
+                          title={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}
+                        >
+                          PEN↑
+                        </span>
+                      ) : null}
+                      {xgDeltaPct !== null ? (
+                        <span
+                          className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold tabular-nums leading-none ${
+                            xgDeltaPct > 0
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                          }`}
+                          title={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}
+                        >
+                          {xgDeltaPct > 0 ? `+${xgDeltaPct}%` : `${xgDeltaPct}%`} xG
                         </span>
                       ) : null}
                       {status ? (

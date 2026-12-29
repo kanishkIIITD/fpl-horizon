@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeBundledFplSnapshots } from './write-fpl-snapshots.mjs';
 
 const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
 const USER_AGENT =
@@ -175,6 +176,7 @@ async function main() {
   console.log(
     `[collect-form] wrote data/form/latest.json (${kb} KB, gw=${lastGw}, players=${Object.keys(players).length}, timeMs=${Math.round(performance.now() - t0)})`
   );
+  await writeBundledFplSnapshots(bs, fixtures, '[collect-form]');
 }
 
 main().catch((err) => {

@@ -774,6 +774,7 @@ export function PlannerApp() {
             overrides={activePlan.overrides}
             fixtureIndex={fixtureIndex}
             playerXPts={horizonProjections.playerXPts}
+            playerBreakdowns={horizonProjections.playerBreakdowns}
             templateSnapshot={templateSnapshot}
             pendingTransferOutId={pendingTransferOutId}
             watchlistIds={activePlan.watchlistIds}
@@ -1272,6 +1273,9 @@ export function PlannerApp() {
 
           <ModelInfoModal
             open={modelInfoOpen}
+            oddsByFixtureId={fixturesData.oddsByFixtureId}
+            lastFinishedGw={[...bootstrap.events].reverse().find((e) => e.finished)?.id ?? 0}
+            formPlayerCount={bootstrap.elements.filter((e) => Boolean(e.recentForm)).length}
             onClose={() => setModelInfoOpen(false)}
           />
         </>

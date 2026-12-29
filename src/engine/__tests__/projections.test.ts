@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildDixonColesMatrix } from '@/engine/odds';
 import {
   buildClubMatchProjections,
   buildHorizonProjections,
@@ -131,9 +132,26 @@ describe('buildClubMatchProjections', () => {
     expect(arsGw17!.projectedGoalsFor).toBeGreaterThan(shuGw17!.projectedGoalsFor);
     expect(arsGw17!.cleanSheetProb).toBeGreaterThan(shuGw17!.cleanSheetProb);
     expect(arsGw17!.cleanSheetProb).toBeGreaterThanOrEqual(0.03);
-    expect(arsGw17!.cleanSheetProb).toBeLessThanOrEqual(0.7);
+    expect(arsGw17!.cleanSheetProb).toBeLessThanOrEqual(0.72);
     expect(shuGw17!.cleanSheetProb).toBeGreaterThanOrEqual(0.03);
-    expect(shuGw17!.cleanSheetProb).toBeLessThanOrEqual(0.7);
+    expect(shuGw17!.cleanSheetProb).toBeLessThanOrEqual(0.72);
+  });
+
+  it('uses Dixon-Coles matrix consistently for xG-only cleanSheetProb with oddsBlended=false', () => {
+    const res = buildClubMatchProjections(teams, elements, fixtures, 17, 17);
+    const arsGw17 = res.byTeamGw.get(1)!.get(17)![0];
+    const shuGw17 = res.byTeamGw.get(2)!.get(17)![0];
+    const expected = buildDixonColesMatrix(
+      arsGw17.projectedGoalsFor,
+      shuGw17.projectedGoalsFor
+    );
+    const expectedHomeCs = Math.round(Math.max(0.03, Math.min(0.72, expected.homeCs)) * 100) / 100;
+    const expectedAwayCs = Math.round(Math.max(0.03, Math.min(0.72, expected.awayCs)) * 100) / 100;
+
+    expect(arsGw17.oddsBlended).toBe(false);
+    expect(shuGw17.oddsBlended).toBe(false);
+    expect(arsGw17.cleanSheetProb).toBeCloseTo(expectedHomeCs, 2);
+    expect(shuGw17.cleanSheetProb).toBeCloseTo(expectedAwayCs, 2);
   });
   it('blends market odds with time-decaying weights (0.75 / 0.45 / 0.25) and falls back cleanly without odds', () => {
     const multiGwFixtures: FplFixture[] = [

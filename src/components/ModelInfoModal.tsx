@@ -1,12 +1,26 @@
 'use client';
 
-import { useEffect } from 'react';
-import { BarChart3, Cpu, LineChart, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BarChart3, CheckSquare, Cpu, LineChart, Radio, X } from 'lucide-react';
 import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
+import type { FixtureMarketOdds } from '@/types/fpl';
 
 interface ModelInfoModalProps {
   open: boolean;
+  oddsByFixtureId?: Record<number, FixtureMarketOdds>;
+  lastFinishedGw?: number;
+  formPlayerCount?: number;
   onClose: () => void;
+}
+
+function formatRelativeAge(updatedAtMs: number, nowMs: number): string {
+  const diffMin = Math.max(0, Math.floor((nowMs - updatedAtMs) / 60_000));
+  if (diffMin < 1) return 'updated just now';
+  if (diffMin < 60) return `updated ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `updated ${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `updated ${diffDay}d ago`;
 }
 
 const BACKTEST_ROWS = [
@@ -53,19 +67,42 @@ const BACKTEST_ROWS = [
   },
 ];
 
-export function ModelInfoModal({ open, onClose }: ModelInfoModalProps) {
+export function ModelInfoModal({
+  open,
+  oddsByFixtureId,
+  lastFinishedGw = 0,
+  formPlayerCount = 0,
+  onClose,
+}: ModelInfoModalProps) {
+  const [nowMs, setNowMs] = useState<number | null>(null);
   useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
+    const sync = setTimeout(() => setNowMs(Date.now()), 0);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(sync);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const oddsFixtures = Object.values(oddsByFixtureId ?? {});
+  const oddsGws = [...new Set(oddsFixtures.map((o) => o.gw))].sort((a, b) => a - b);
+  const oddsGwLabel =
+    oddsGws.length === 0
+      ? ''
+      : oddsGws.length === 1
+        ? `GW${oddsGws[0]}`
+        : `GW${oddsGws[0]}–${oddsGws[oddsGws.length - 1]}`;
+  const latestOddsTs = oddsFixtures.reduce((max, o) => Math.max(max, o.updatedAt || 0), 0);
+  const oddsAge =
+    latestOddsTs > 0 && nowMs !== null ? formatRelativeAge(latestOddsTs, nowMs) : null;
 
   return (
     <div
@@ -97,6 +134,38 @@ export function ModelInfoModal({ open, onClose }: ModelInfoModalProps) {
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          {/* Live Snapshot Status */}
+          <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 px-3.5 py-2.5 text-[11px]">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <Radio className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+              <span>Live Snapshot Status</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] tabular-nums">
+              <span
+                className={`rounded-md border px-2 py-0.5 ${
+                  oddsFixtures.length > 0
+                    ? 'border-indigo-500/40 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                }`}
+              >
+                {oddsFixtures.length > 0
+                  ? `Odds: ${oddsFixtures.length} fixtures (${oddsGwLabel})${oddsAge ? ` · ${oddsAge}` : ''}`
+                  : 'Odds: xG-only fallback'}
+              </span>
+              <span
+                className={`rounded-md border px-2 py-0.5 ${
+                  formPlayerCount > 0 && lastFinishedGw > 0
+                    ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                }`}
+              >
+                {formPlayerCount > 0 && lastFinishedGw > 0
+                  ? `6-GW Form: through GW${lastFinishedGw} (${formPlayerCount} players)`
+                  : '6-GW Form: Season baseline'}
+              </span>
+            </div>
+          </section>
+
           {/* Projection Pipeline */}
           <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 font-bold text-[var(--text-primary)]">
@@ -201,6 +270,36 @@ export function ModelInfoModal({ open, onClose }: ModelInfoModalProps) {
             <p className="text-[10.5px] leading-relaxed text-[var(--text-muted)]">
               *Captaincy baseline compares against naive 4-GW Form #1 pick (<span className="font-mono">3.42</span> pts/GW avg vs. <span className="font-mono">7.50</span> for Phase 4). CS BSS improved ~13× vs. Phase 1 (<span className="font-mono">+0.0024 → +0.0310</span>). Limitation: historical pre-deadline injury flags and team-strength snapshots are unavailable from the public FPL API, so walk-forward replay sets <span className="font-mono">status=&quot;a&quot;</span>.
             </p>
+          </section>
+
+          {/* Weekly Pre-Deadline Workflow */}
+          <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-bold text-[var(--text-primary)]">
+              <CheckSquare className="h-3.5 w-3.5 text-emerald-500" />
+              Weekly Pre-Deadline Workflow
+            </div>
+            <ol className="list-decimal space-y-1 pl-4 text-[var(--text-secondary)] leading-relaxed">
+              <li>
+                <strong className="text-[var(--text-primary)]">Sync &amp; input presser news:</strong>{' '}
+                Refresh live squad if stale, then set <span className="font-mono text-[11px]">minutesOverrides</span> for ruled-out (<span className="font-mono text-[11px]">0m</span>) or returning starters to trigger live Team-λ xG share and backup penalty promotion.
+              </li>
+              <li>
+                <strong className="text-[var(--text-primary)]">Audit Ticker &amp; Template:</strong>{' '}
+                Check <span className="font-mono text-[11px]">Odds</span>-blended Attack/CS spikes in Fixture Ticker and rank risk in Template (Active EO).
+              </li>
+              <li>
+                <strong className="text-[var(--text-primary)]">Branch in Optimizer:</strong>{' '}
+                Lock/exclude convictions, test Balanced / Shield / Chase, and use <strong className="text-[var(--text-primary)]">Fork as New Draft</strong> + <strong className="text-[var(--text-primary)]">Compare Plans</strong> to weigh Roll vs. Hit vs. Chip paths.
+              </li>
+              <li>
+                <strong className="text-[var(--text-primary)]">Finalize XI &amp; Captaincy:</strong>{' '}
+                Run <strong className="text-[var(--text-primary)]">Auto-Pick XI</strong> and cross-check EV vs. Active EO in Captaincy.
+              </li>
+              <li>
+                <strong className="text-[var(--text-primary)]">Walk horizon &amp; export:</strong>{' '}
+                Step GW-to-GW with <span className="font-mono text-[11px]">[</span> / <span className="font-mono text-[11px]">]</span> to verify bench cover and bank, then use <strong className="text-[var(--text-primary)]">Copy Plan Summary</strong>.
+              </li>
+            </ol>
           </section>
         </div>
       </div>

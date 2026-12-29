@@ -205,6 +205,29 @@ export function CaptaincyView({
                           VC
                         </span>
                       ) : null}
+                      {br.promotedPenaltyTaker ? (
+                        <span
+                          className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8.5px] font-bold text-amber-700 dark:text-amber-300 leading-none"
+                          title={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}
+                        >
+                          PEN↑
+                        </span>
+                      ) : null}
+                      {br.xgShareMult !== undefined && Math.abs(br.xgShareMult - 1) >= 0.02 ? (
+                        <span
+                          className={`rounded border px-1 py-0.5 font-mono text-[8.5px] font-bold tabular-nums leading-none ${
+                            br.xgShareMult > 1
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                          }`}
+                          title={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}
+                        >
+                          {br.xgShareMult > 1
+                            ? `+${Math.round((br.xgShareMult - 1) * 100)}%`
+                            : `${Math.round((br.xgShareMult - 1) * 100)}%`}{' '}
+                          xG
+                        </span>
+                      ) : null}
                     </div>
                     <div className="mt-0.5 text-[10.5px] text-[var(--text-secondary)] tabular-nums">
                       {br.opponentsLabel}
@@ -310,6 +333,29 @@ export function CaptaincyView({
                         <span className="font-mono text-[10px] font-normal text-[var(--text-muted)]">
                           {team?.short_name}
                         </span>
+                        {br.promotedPenaltyTaker ? (
+                          <span
+                            className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8px] font-bold text-amber-700 dark:text-amber-300 leading-none"
+                            title={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}
+                          >
+                            PEN↑
+                          </span>
+                        ) : null}
+                        {br.xgShareMult !== undefined && Math.abs(br.xgShareMult - 1) >= 0.02 ? (
+                          <span
+                            className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold tabular-nums leading-none ${
+                              br.xgShareMult > 1
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                            }`}
+                            title={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}
+                          >
+                            {br.xgShareMult > 1
+                              ? `+${Math.round((br.xgShareMult - 1) * 100)}%`
+                              : `${Math.round((br.xgShareMult - 1) * 100)}%`}{' '}
+                            xG
+                          </span>
+                        ) : null}
                       </button>
                     </td>
                     <td className="px-2 py-1.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
