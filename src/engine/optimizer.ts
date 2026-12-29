@@ -1137,6 +1137,8 @@ function solveMultiGwPath(params: {
       } else {
         const freeUsed = `fu_${t}`;
         const hitName = `ht_${t}`;
+        const useHit = `uh_${t}`;
+        binaries.push(useHit);
         generals.push(freeUsed, hitName);
         bounds.push(`0 <= ${freeUsed} <= ${MAX_FREE_TRANSFERS}`);
         bounds.push(`${hitName} >= 0`);
@@ -1145,6 +1147,11 @@ function solveMultiGwPath(params: {
           `tr_${t}: ${buildLpExpr(inTerms)} - ${freeUsed} - ${hitName} = 0`
         );
         lpCons.push(`fub_${t}: ${freeUsed} - ${ftName} <= 0`);
+        // Real FPL rule: free transfers must be exhausted before taking -4 hits
+        lpCons.push(`uhh_${t}: ${hitName} - 3 ${useHit} <= 0`);
+        lpCons.push(
+          `uhf_${t}: ${ftName} - ${freeUsed} + ${MAX_FREE_TRANSFERS} ${useHit} <= ${MAX_FREE_TRANSFERS}`
+        );
 
         // Penalize hits by exact 4 pts (with slight decay matching FPL planning horizon)
         objTerms.push({ coef: -4.0 * decay, varName: hitName });
@@ -1340,7 +1347,8 @@ export async function solveOptimizer(
     fixtures,
     horizonStart,
     horizonEnd,
-    constraints.minutesOverrides
+    constraints.minutesOverrides,
+    req.oddsByFixtureId
   );
 
   // Build baseline state entering targetGw (clearing mutations from targetGw onward)

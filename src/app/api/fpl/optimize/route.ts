@@ -4,6 +4,7 @@ import {
   getOptimizeCacheEntry,
   setOptimizeCacheEntry,
 } from '@/lib/optimizeCache';
+import { getOddsSnapshot } from '@/lib/oddsSnapshot';
 import { errorResponse, getBootstrapData, getFixturesData } from '@/lib/fplProxy';
 import type { OptimizerMode, OptimizerRequest } from '@/types/fpl';
 
@@ -40,9 +41,14 @@ export async function POST(req: Request) {
         ? [null, null]
         : await Promise.all([getBootstrapData(), getFixturesData()]);
 
+    const oddsByFixtureId =
+      body.oddsByFixtureId ??
+      fixturesPayload?.oddsByFixtureId ??
+      (await getOddsSnapshot());
+    const oddsCount = Object.keys(oddsByFixtureId).length;
     const projSig = bootstrap && fixturesPayload
-      ? `${bootstrap.fetchedAt}:${fixturesPayload.fetchedAt}:${bootstrap.elements.length}:${fixturesPayload.fixtures.length}`
-      : `custom:${body.elements?.length ?? 0}:${body.fixtures?.length ?? 0}`;
+      ? `${bootstrap.fetchedAt}:${fixturesPayload.fetchedAt}:${bootstrap.elements.length}:${fixturesPayload.fixtures.length}:odds${oddsCount}`
+      : `custom:${body.elements?.length ?? 0}:${body.fixtures?.length ?? 0}:odds${oddsCount}`;
 
     const cacheKey = computeOptimizeCacheKey(body, projSig);
     const cached = getOptimizeCacheEntry(cacheKey);
@@ -58,6 +64,7 @@ export async function POST(req: Request) {
       elements: body.elements ?? bootstrap!.elements,
       teams: body.teams ?? bootstrap!.teams,
       fixtures: body.fixtures ?? fixturesPayload!.fixtures,
+      oddsByFixtureId,
       baseline: body.baseline,
       overrides: body.overrides ?? {
         sellingPriceByPlayerId: {},

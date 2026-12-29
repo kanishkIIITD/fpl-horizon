@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["highs"],
   outputFileTracingIncludes: {
     "/api/fpl/template": ["./data/snapshots/**/*"],
+    "/api/fpl/bootstrap": ["./data/form/**/*", "./data/odds/**/*"],
+    "/api/fpl/fixtures": ["./data/odds/**/*"],
+    "/api/fpl/optimize": ["./data/form/**/*", "./data/odds/**/*"],
   },
   cacheComponents: true,
   partialPrefetching: true,

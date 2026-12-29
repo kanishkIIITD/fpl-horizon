@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   GitCompareArrows,
+  Info,
   Loader2,
   Moon,
   Pencil,
@@ -30,6 +31,7 @@ interface HeaderProps {
   onPlanContextChange?: () => void;
   onComparePlans?: () => void;
   onCopySummary?: () => void;
+  onOpenModelInfo?: () => void;
   onFeedback: (msg: string, kind: 'ok' | 'err') => void;
 }
 
@@ -64,6 +66,7 @@ export function Header({
   onPlanContextChange,
   onComparePlans,
   onCopySummary,
+  onOpenModelInfo,
   onFeedback,
 }: HeaderProps) {
   const theme = usePlannerStore((s) => s.theme);
@@ -436,6 +439,19 @@ export function Header({
                 className="hidden"
               />
             </div>
+          ) : null}
+
+          {onOpenModelInfo ? (
+            <button
+              type="button"
+              onClick={onOpenModelInfo}
+              title="Model & Backtest Methodology"
+              aria-label="Model and backtest methodology"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              <Info className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="hidden sm:inline">Model</span>
+            </button>
           ) : null}
 
           <button

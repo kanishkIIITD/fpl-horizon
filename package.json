@@ -11,7 +11,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "backtest": "tsx scripts/backtest.ts"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
@@ -30,6 +31,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.18",
     "typescript": "^5",
     "vitest": "^5.1.2"
   }

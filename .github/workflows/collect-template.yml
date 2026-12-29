@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: fpl-horizon-data-commit
+  cancel-in-progress: false
+
 jobs:
   collect:
     runs-on: ubuntu-latest
@@ -33,14 +37,18 @@ jobs:
             node scripts/collect-template.mjs
           fi
 
+      - name: Collect Rolling 6-GW Player Form Snapshot
+        run: node scripts/collect-form.mjs
+
       - name: Commit updated snapshots if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshots/*.json
+          git add data/snapshots/*.json data/form/*.json
           if git diff --cached --quiet; then
             echo "No snapshot changes to commit."
           else
             git commit -m "chore: update FPL template snapshots ($(date -u +'%Y-%m-%d'))"
+            git pull --rebase origin main
             git push
           fi

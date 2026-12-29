@@ -64,8 +64,25 @@ export interface FplElement {
   clean_sheets_per_90?: number;
   saves_per_90?: number;
   goals_conceded_per_90?: number;
+  yellow_cards?: number;
+  red_cards?: number;
+  recentForm?: RecentPlayerForm;
   transfers_in?: number;
   transfers_out?: number;
+}
+
+export interface RecentPlayerForm {
+  gwsIncluded: number; // Number of recent club fixtures observed (up to 6)
+  ewmMins: number; // Exponentially weighted avg minutes per club fixture (0..90)
+  ewmStartsRate: number; // Exponentially weighted start probability (0..1)
+  ewmPlayRate?: number; // Exponentially weighted probability of appearing (mins > 0) per club fixture (0..1)
+  ewmMinsWhenPlayed?: number; // Exponentially weighted minutes per appearance given mins > 0 (0..90)
+  recentMinutes: number; // Total minutes across the recent window
+  xg90: number;
+  xa90: number;
+  defcon90: number;
+  saves90: number;
+  bps90: number;
 }
 
 export interface FplTeam {
@@ -130,8 +147,25 @@ export interface FplFixture {
   finished: boolean;
 }
 
+export interface FixtureMarketOdds {
+  fixtureId: number;
+  gw: number;
+  homeLambda: number;
+  awayLambda: number;
+  homeCleanSheetProb: number;
+  awayCleanSheetProb: number;
+  fairHomeProb: number;
+  fairDrawProb: number;
+  fairAwayProb: number;
+  fairOver25Prob: number;
+  bookmakerCount: number;
+  source: string; // e.g. 'the-odds-api' | 'football-data'
+  updatedAt: number;
+}
+
 export interface FplFixturesPayload {
   fixtures: FplFixture[];
+  oddsByFixtureId?: Record<number, FixtureMarketOdds>;
   fetchedAt: number;
 }
 
@@ -402,9 +436,10 @@ export interface ClubMatchProjection {
   difficulty: number;
   projectedGoalsFor: number;
   projectedGoalsAgainst: number;
-  cleanSheetProb: number; // 0.03 .. 0.70
+  cleanSheetProb: number; // 0.03 .. 0.72
   attackFdr: number; // 1 .. 5
   defenseFdr: number; // 1 .. 5
+  oddsBlended?: boolean;
 }
 
 export interface ProjectionBreakdown {
@@ -420,7 +455,10 @@ export interface ProjectionBreakdown {
   savePts: number;
   defConPts: number;
   bonusPts: number;
+  cardPenalty: number; // Non-positive expected yellow/red card deduction
   totalXPts: number;
+  xgShareMult?: number; // Effective attacking share multiplier (defaults to 1)
+  promotedPenaltyTaker?: boolean; // True when backup inherits penalty duty
 }
 
 export type TemplateTier = 'overall' | '1k' | '10k' | '100k';
@@ -525,6 +563,7 @@ export interface OptimizerRequest {
   elements: FplElement[];
   teams: FplTeam[];
   fixtures: FplFixture[];
+  oddsByFixtureId?: Record<number, FixtureMarketOdds>;
   baseline: BaselineState;
   overrides: ManualOverrides;
   mutationsByGw: Record<number, GameweekMutations | undefined>;

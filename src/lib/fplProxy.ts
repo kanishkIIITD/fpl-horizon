@@ -1,4 +1,6 @@
 import { buildBaselineState } from '@/engine/reconstruct';
+import { getRecentFormSnapshot } from '@/lib/formSnapshot';
+import { getOddsSnapshot } from '@/lib/oddsSnapshot';
 import type {
   FplBootstrapPayload,
   FplElement,
@@ -309,6 +311,8 @@ function slimBootstrap(raw: RawBootstrap): FplBootstrapPayload {
     clean_sheets_per_90: Number(el.clean_sheets_per_90 ?? 0),
     saves_per_90: Number(el.saves_per_90 ?? 0),
     goals_conceded_per_90: Number(el.goals_conceded_per_90 ?? 0),
+    yellow_cards: Number(el.yellow_cards ?? 0),
+    red_cards: Number(el.red_cards ?? 0),
     can_select: el.can_select !== false,
     can_transact: el.can_transact !== false,
     removed: Boolean(el.removed),
@@ -331,7 +335,27 @@ export async function getBootstrapData(): Promise<FplBootstrapPayload> {
     const raw = await fetchJsonWithTimeout<RawBootstrap>(
       buildAllowedUrl({ kind: 'bootstrap' })
     );
-    return slimBootstrap(raw);
+    const slim = slimBootstrap(raw);
+
+    // Non-fatal attachment of rolling 6-GW exponentially weighted form
+    try {
+      const fxPayload = await getFixturesData();
+      const formMap = await getRecentFormSnapshot(
+        slim.currentGw,
+        slim.elements,
+        fxPayload.fixtures
+      );
+      if (Object.keys(formMap).length > 0) {
+        for (const el of slim.elements) {
+          const rf = formMap[el.id];
+          if (rf) el.recentForm = rf;
+        }
+      }
+    } catch {
+      // Never fail /api/fpl/bootstrap if rolling form enrichment fails
+    }
+
+    return slim;
   });
 }
 
@@ -353,7 +377,8 @@ export async function getFixturesData(): Promise<FplFixturesPayload> {
           : String(f.kickoff_time),
       finished: Boolean(f.finished),
     }));
-    return { fixtures, fetchedAt: Date.now() };
+    const oddsByFixtureId = await getOddsSnapshot();
+    return { fixtures, oddsByFixtureId, fetchedAt: Date.now() };
   });
 }
 

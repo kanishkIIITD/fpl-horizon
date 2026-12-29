@@ -22,6 +22,7 @@ import { formatMoney, POSITION_SHORT } from '@/engine/constants';
 import { getStatusMeta } from '@/lib/fplVisuals';
 import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import { ClubCrestImg, PlayerPhotoImg } from '@/components/FplAssets';
+import type { ClubProjectionsResult } from '@/engine/projections';
 import type {
   FplElement,
   FplTeam,
@@ -50,6 +51,8 @@ interface PlayerDetailDrawerProps {
   team: FplTeam | undefined;
   breakdownsByGw: Map<number, ProjectionBreakdown> | undefined;
   gws: number[];
+  activeGw?: number;
+  clubProjections?: ClubProjectionsResult;
   templateStat?: TemplatePlayerStat;
   isWatched: boolean;
   isLocked: boolean;
@@ -68,6 +71,8 @@ export function PlayerDetailDrawer({
   team,
   breakdownsByGw,
   gws,
+  activeGw,
+  clubProjections,
   templateStat,
   isWatched,
   isLocked,
@@ -118,6 +123,15 @@ export function PlayerDetailDrawer({
   const showSavesCol = gws.some(
     (gw) => (breakdownsByGw?.get(gw)?.savePts ?? 0) > 0
   );
+  const showCardsCol = gws.some(
+    (gw) => (breakdownsByGw?.get(gw)?.cardPenalty ?? 0) < 0
+  );
+  const displayGw = activeGw ?? gws[0];
+  const activeBr = displayGw !== undefined ? breakdownsByGw?.get(displayGw) : undefined;
+  const activeShareDeltaPct =
+    activeBr?.xgShareMult !== undefined && Math.abs(activeBr.xgShareMult - 1) >= 0.02
+      ? Math.round((activeBr.xgShareMult - 1) * 100)
+      : null;
   const isBenchOutfield =
     ownedContext !== undefined &&
     !ownedContext.isStarter &&
@@ -479,9 +493,33 @@ export function PlayerDetailDrawer({
 
           {/* Transparent Per-GW xPts Breakdown */}
           <div>
-            <h3 className="mb-2 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Per-GW xPts Breakdown (Poisson Model)
-            </h3>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+              <h3 className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Per-GW xPts Breakdown (Poisson / Dixon-Coles)
+              </h3>
+              <div className="flex flex-wrap items-center gap-1">
+                {activeBr?.promotedPenaltyTaker ? (
+                  <span
+                    className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300"
+                    title={`GW${displayGw}: Listed #1 penalty taker is unavailable or reduced — inherits backup penalty duty.`}
+                  >
+                    Promoted Pen Taker
+                  </span>
+                ) : null}
+                {activeShareDeltaPct !== null ? (
+                  <span
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums ${
+                      activeShareDeltaPct > 0
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                    }`}
+                    title={`GW${displayGw}: Team-λ active attacking share renormalization from unavailable or overridden teammates.`}
+                  >
+                    {activeShareDeltaPct > 0 ? `+${activeShareDeltaPct}%` : `${activeShareDeltaPct}%`} xG Share
+                  </span>
+                ) : null}
+              </div>
+            </div>
             <div className="overflow-x-auto rounded-xl border border-[var(--border-hairline)]">
               <table className="w-full min-w-[420px] border-collapse font-mono text-[11px] tabular-nums">
                 <thead className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-sans text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -498,6 +536,9 @@ export function PlayerDetailDrawer({
                     ) : null}
                     <th className="px-1.5 py-1.5 text-right font-semibold">DC</th>
                     <th className="px-1.5 py-1.5 text-right font-semibold">Bon</th>
+                    {showCardsCol ? (
+                      <th className="px-1.5 py-1.5 text-right font-semibold">Crd</th>
+                    ) : null}
                     <th className="px-2 py-1.5 text-right font-bold text-[var(--text-primary)]">
                       xPts
                     </th>
@@ -507,10 +548,25 @@ export function PlayerDetailDrawer({
                   {gws.map((gw) => {
                     const b = breakdownsByGw?.get(gw);
                     if (!b) return null;
+                    const isOddsBlended =
+                      clubProjections?.byTeamGw
+                        .get(element.team)
+                        ?.get(gw)
+                        ?.some((m) => Boolean(m.oddsBlended)) ?? false;
                     return (
                       <tr key={gw}>
-                        <td className="px-2 py-1.5 font-bold text-[var(--text-primary)]">
-                          GW{gw}
+                        <td className="px-2 py-1.5 font-bold text-[var(--text-primary)] whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1">
+                            GW{gw}
+                            {isOddsBlended ? (
+                              <span
+                                className="rounded bg-indigo-500/18 px-1 py-0.5 font-sans text-[8px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300"
+                                title="Blended with Dixon-Coles bookmaker implied goals & clean sheets"
+                              >
+                                Odds
+                              </span>
+                            ) : null}
+                          </span>
                         </td>
                         <td className="px-2 py-1.5 text-[10px] text-[var(--text-secondary)]">
                           {b.opponentsLabel}
@@ -529,6 +585,11 @@ export function PlayerDetailDrawer({
                         ) : null}
                         <td className="px-1.5 py-1.5 text-right">{b.defConPts.toFixed(1)}</td>
                         <td className="px-1.5 py-1.5 text-right">{b.bonusPts.toFixed(1)}</td>
+                        {showCardsCol ? (
+                          <td className="px-1.5 py-1.5 text-right text-rose-600 dark:text-rose-400">
+                            {b.cardPenalty !== 0 ? b.cardPenalty.toFixed(1) : '0.0'}
+                          </td>
+                        ) : null}
                         <td className="px-2 py-1.5 text-right font-bold text-emerald-600 dark:text-emerald-400">
                           {b.totalXPts.toFixed(2)}
                         </td>

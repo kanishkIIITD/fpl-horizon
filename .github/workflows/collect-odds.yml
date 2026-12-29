@@ -1,0 +1,55 @@
+name: Collect Pre-Deadline Odds Snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Off-minute UTC crons avoid top-of-hour queue lag and cover GMT/BST + midweek GWs
+    # Friday 16:23 UTC — post press conferences / pre-Friday kickoff
+    - cron: '23 16 * * 5'
+    # Saturday 08:43 UTC — pre-deadline refresh with buffer for Vercel deploy (GMT & BST)
+    - cron: '43 8 * * 6'
+    # Tuesday 15:23 UTC — midweek GW coverage (auto-skips if deadline > 48h away)
+    - cron: '23 15 * * 2'
+    # Wednesday 15:23 UTC — midweek GW coverage (auto-skips if deadline > 48h away)
+    - cron: '23 15 * * 3'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fpl-horizon-data-commit
+  cancel-in-progress: false
+
+jobs:
+  collect-odds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Collect Weekly Bookmaker Odds Snapshot
+        env:
+          THE_ODDS_API_KEY: ${{ secrets.THE_ODDS_API_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            node scripts/collect-odds.mjs --force
+          else
+            node scripts/collect-odds.mjs
+          fi
+
+      - name: Commit updated odds snapshot if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/odds/latest.json
+          if git diff --cached --quiet; then
+            echo "No odds snapshot changes to commit."
+          else
+            git commit -m "chore: update FPL odds snapshot ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git pull --rebase origin main
+            git push
+          fi

@@ -729,4 +729,44 @@ describe('HiGHS MILP Optimizer (all 5 modes + constraints + benchmarks)', () => 
       expect(last.freeTransfersAfter).toBeGreaterThanOrEqual(2);
     }
   });
+
+  it('propagates Phase 4 xG renormalization & penalty promotion cleanly into solveOptimizer', async () => {
+    const team1Fwd = elements.find((e) => e.team === 1 && e.element_type === 4)!;
+    const team1Mid = elements.find((e) => e.team === 1 && e.element_type === 3)!;
+    const patchedElements = elements.map((e) =>
+      e.id === team1Fwd.id
+        ? { ...e, penalties_order: 1 }
+        : e.id === team1Mid.id
+          ? { ...e, penalties_order: 2 }
+          : e
+    );
+
+    const baseProj = buildHorizonProjections(patchedElements, teams, fixtures, 17, 17, {});
+    const overrideProj = buildHorizonProjections(patchedElements, teams, fixtures, 17, 17, {
+      [team1Fwd.id]: 0,
+    });
+    const baseMidBr = baseProj.playerBreakdowns.get(team1Mid.id)!.get(17)!;
+    const overMidBr = overrideProj.playerBreakdowns.get(team1Mid.id)!.get(17)!;
+    expect(overMidBr.promotedPenaltyTaker).toBe(true);
+    expect(overMidBr.totalXPts).toBeGreaterThan(baseMidBr.totalXPts);
+
+    const res = await solveOptimizer({
+      mode: 'wildcard',
+      elements: patchedElements,
+      teams,
+      fixtures,
+      baseline,
+      overrides,
+      mutationsByGw: {},
+      horizonLength: 5,
+      constraints: {
+        ...defaultConstraints,
+        minutesOverrides: { [team1Fwd.id]: 0 },
+      },
+    });
+    expect(res.options).toHaveLength(1);
+    expect(res.options[0].status).toBe('Optimal');
+    // Zeroed striker should not be picked
+    expect(res.options[0].gwPlans[0].startingIds).not.toContain(team1Fwd.id);
+  });
 });

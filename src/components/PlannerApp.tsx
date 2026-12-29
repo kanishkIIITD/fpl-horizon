@@ -38,6 +38,7 @@ import { TransferLog } from '@/components/TransferLog';
 import { Watchlist } from '@/components/Watchlist';
 import { OverridesModal } from '@/components/OverridesModal';
 import { ComparePlansModal } from '@/components/ComparePlansModal';
+import { ModelInfoModal } from '@/components/ModelInfoModal';
 import {
   PlayerDetailDrawer,
   type DrawerOwnedContext,
@@ -62,6 +63,7 @@ export function PlannerApp() {
   const [autoPicking, setAutoPicking] = useState(false);
   const [marketDrawerOpen, setMarketDrawerOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [modelInfoOpen, setModelInfoOpen] = useState(false);
   const [swapSourcePlayerId, setSwapSourcePlayerId] = useState<number | null>(null);
   const [dismissedStalePlanIds, setDismissedStalePlanIds] = useState<
     Record<string, boolean>
@@ -270,7 +272,8 @@ export function PlannerApp() {
       fixturesData.fixtures,
       horizonStart,
       horizonEnd,
-      prefs.minutesOverrides
+      prefs.minutesOverrides,
+      fixturesData.oddsByFixtureId
     );
   }, [bootstrap, fixturesData, horizonStart, horizonEnd, prefs.minutesOverrides]);
 
@@ -317,6 +320,7 @@ export function PlannerApp() {
       inspectPlayerId !== null ||
       overridesOpen ||
       compareOpen ||
+      modelInfoOpen ||
       marketDrawerOpen
     ) {
       return;
@@ -349,6 +353,7 @@ export function PlannerApp() {
     inspectPlayerId,
     overridesOpen,
     compareOpen,
+    modelInfoOpen,
     marketDrawerOpen,
     currentGwData?.gw,
     activeGw,
@@ -806,6 +811,7 @@ export function PlannerApp() {
         }}
         onComparePlans={() => setCompareOpen(true)}
         onCopySummary={handleCopySummary}
+        onOpenModelInfo={() => setModelInfoOpen(true)}
         onFeedback={showToast}
       />
 
@@ -1234,6 +1240,8 @@ export function PlannerApp() {
               inspectedEl ? horizonProjections.playerBreakdowns.get(inspectedEl.id) : undefined
             }
             gws={horizonGws}
+            activeGw={currentGwData.gw}
+            clubProjections={horizonProjections.clubProjections}
             templateStat={
               inspectedEl ? templateSnapshot?.players[inspectedEl.id] : undefined
             }
@@ -1260,6 +1268,11 @@ export function PlannerApp() {
             fixtures={fixturesData.fixtures}
             playerXPts={horizonProjections.playerXPts}
             onClose={() => setCompareOpen(false)}
+          />
+
+          <ModelInfoModal
+            open={modelInfoOpen}
+            onClose={() => setModelInfoOpen(false)}
           />
         </>
       )}

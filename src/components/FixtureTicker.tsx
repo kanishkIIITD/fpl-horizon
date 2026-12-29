@@ -342,6 +342,11 @@ export function FixtureTicker({
                               {matches.slice(0, 2).map((m) => (
                                 <div
                                   key={m.fixtureId}
+                                  title={
+                                    m.oddsBlended
+                                      ? `GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · Blended with Dixon-Coles bookmaker implied goals & clean sheets`
+                                      : `GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · xG Poisson projection`
+                                  }
                                   className={`mx-auto flex w-full min-w-[74px] flex-col items-center justify-center rounded border px-1 py-0.5 text-[9px] leading-tight tabular-nums ${
                                     m.cleanSheetProb >= 0.35 || m.projectedGoalsFor >= 1.85
                                       ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
@@ -350,8 +355,16 @@ export function FixtureTicker({
                                         : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                                   }`}
                                 >
-                                  <span className="font-bold">
+                                  <span className="inline-flex items-center gap-1 font-bold">
                                     {m.opponentShort} ({m.isHome ? 'H' : 'A'})
+                                    {m.oddsBlended ? (
+                                      <span
+                                        className="rounded bg-indigo-500/20 px-1 py-[0.5px] font-sans text-[7.5px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300"
+                                        title="Blended with Dixon-Coles bookmaker implied goals & clean sheets"
+                                      >
+                                        Odds
+                                      </span>
+                                    ) : null}
                                   </span>
                                   <span className="text-[8.5px] opacity-90">
                                     xG {m.projectedGoalsFor.toFixed(1)} · CS {Math.round(m.cleanSheetProb * 100)}%
@@ -376,10 +389,16 @@ export function FixtureTicker({
                               return (
                                 <div
                                   key={m.fixtureId}
-                                  className={`mx-auto flex ${matches.length > 1 ? 'h-4 text-[8.5px]' : 'h-8 text-[10px]'} w-full min-w-[66px] items-center justify-center rounded border font-bold tracking-tight ${getFdrClasses(diff)}`}
-                                  title={`GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · xG ${m.projectedGoalsFor.toFixed(2)} · xGA ${m.projectedGoalsAgainst.toFixed(2)} · CS ${Math.round(m.cleanSheetProb * 100)}%`}
+                                  className={`relative mx-auto flex ${matches.length > 1 ? 'h-4 text-[8.5px]' : 'h-8 text-[10px]'} w-full min-w-[66px] items-center justify-center rounded border font-bold tracking-tight ${getFdrClasses(diff)}`}
+                                  title={`GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · xG ${m.projectedGoalsFor.toFixed(2)} · xGA ${m.projectedGoalsAgainst.toFixed(2)} · CS ${Math.round(m.cleanSheetProb * 100)}%${m.oddsBlended ? ' · Market Odds (Dixon-Coles)' : ''}`}
                                 >
                                   {m.opponentShort} ({m.isHome ? 'H' : 'A'})
+                                  {m.oddsBlended ? (
+                                    <span
+                                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-indigo-400"
+                                      aria-label="Market Odds blended"
+                                    />
+                                  ) : null}
                                 </div>
                               );
                             })}
