@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as formSnapshot from '@/lib/formSnapshot';
 import {
   FplUpstreamError,
   getBootstrapData,
@@ -127,8 +128,60 @@ describe('fplProxy 403 retry, 502 mapping, stale-while-error, and bundled snapsh
     expect(bs.elements.length).toBeGreaterThan(0);
     expect(bs.teams.length).toBe(20);
     expect(fx.fixtures.length).toBeGreaterThan(0);
-    expect(warnSpy).toHaveBeenCalledWith('[fplProxy] falling back to bundled bootstrap snapshot');
-    expect(warnSpy).toHaveBeenCalledWith('[fplProxy] falling back to bundled fixtures snapshot');
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('[fplProxy] falling back to bundled bootstrap snapshot:')
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('[fplProxy] falling back to bundled fixtures snapshot:')
+    );
+  });
+
+  it('keeps freshly fetched live bootstrap payload when form attachment throws', async () => {
+    clearProxyCaches();
+    const liveBootstrap = {
+      elements: [{ id: 777, web_name: 'LiveTestPlayer', team: 1, element_type: 3, now_cost: 80 }],
+      teams: [{ id: 1, code: 3, name: 'Arsenal', short_name: 'ARS' }],
+      events: [
+        makeEvent(17, { finished: true, is_previous: true }),
+        makeEvent(18, { is_current: true, finished: false }),
+      ],
+      element_types: [],
+      total_players: 5000,
+    };
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).includes('bootstrap-static')) {
+        return new Response(JSON.stringify(liveBootstrap), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify([
+          { id: 1, event: 18, team_h: 1, team_a: 2, team_h_difficulty: 2, team_a_difficulty: 4, finished: false },
+        ]),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(formSnapshot, 'getRecentFormSnapshot').mockRejectedValue(
+      new Error('form read boom')
+    );
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const bs = await getBootstrapData();
+    expect(bs.elements).toHaveLength(1);
+    expect(bs.elements[0].web_name).toBe('LiveTestPlayer');
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[fplProxy] skipping rolling form enrichment: form read boom'
+    );
+    expect(warnSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('falling back to bundled bootstrap snapshot')
+    );
+    // Verify raw bootstrap fetch used cache: 'no-store' (never hitting Next's 2MB fetch-cache limit)
+    const bsCall = fetchMock.mock.calls.find((c) =>
+      String(c[0]).includes('bootstrap-static')
+    );
+    expect((bsCall?.[1] as RequestInit | undefined)?.cache).toBe('no-store');
   });
 
   it('serves stale in-memory cache on upstream failure instead of throwing', async () => {

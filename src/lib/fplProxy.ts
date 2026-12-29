@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { unstable_cache } from 'next/cache';
 import { buildBaselineState } from '@/engine/reconstruct';
 import { getRecentFormSnapshot } from '@/lib/formSnapshot';
 import { getOddsSnapshot } from '@/lib/oddsSnapshot';
@@ -23,6 +24,7 @@ import type {
 
 const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
 const REQUEST_TIMEOUT_MS = 10_000;
+const BOOTSTRAP_TIMEOUT_MS = 12_000;
 const PRIMARY_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FALLBACK_USER_AGENT = 'FPLHorizon/2.0';
@@ -108,11 +110,12 @@ function sleep(ms: number): Promise<void> {
 
 async function fetchJsonWithTimeout<T>(
   url: string,
-  options?: { revalidateSeconds?: number }
+  options?: { revalidateSeconds?: number; timeoutMs?: number }
 ): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const userAgent = attempt === 0 ? PRIMARY_USER_AGENT : FALLBACK_USER_AGENT;
 
     try {
@@ -420,15 +423,45 @@ export function getLastFinishedGw(events: FplEvent[]): number {
   return last;
 }
 
+async function fetchAndSlimBootstrap(): Promise<FplBootstrapPayload> {
+  // Raw bootstrap-static/ exceeds Next.js's 2MB fetch-cache limit (~2.47MB);
+  // fetch with no-store and cache the slimmed ~882KB payload via unstable_cache instead.
+  const raw = await fetchJsonWithTimeout<RawBootstrap>(
+    buildAllowedUrl({ kind: 'bootstrap' }),
+    { timeoutMs: BOOTSTRAP_TIMEOUT_MS }
+  );
+  return slimBootstrap(raw);
+}
+
+const getCachedSlimBootstrap = unstable_cache(
+  fetchAndSlimBootstrap,
+  ['fpl-slim-bootstrap-v2'],
+  { revalidate: 600 }
+);
+
+async function loadSlimBootstrapShared(): Promise<FplBootstrapPayload> {
+  if (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) {
+    return fetchAndSlimBootstrap();
+  }
+  try {
+    return await getCachedSlimBootstrap();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      msg.includes('incrementalCache missing') ||
+      msg.includes('static generation store missing')
+    ) {
+      return fetchAndSlimBootstrap();
+    }
+    throw err;
+  }
+}
+
 export async function getBootstrapData(): Promise<FplBootstrapPayload> {
   return getCached('bootstrap', BOOTSTRAP_TTL_MS, async () => {
     let slim: FplBootstrapPayload;
     try {
-      const raw = await fetchJsonWithTimeout<RawBootstrap>(
-        buildAllowedUrl({ kind: 'bootstrap' }),
-        { revalidateSeconds: 600 }
-      );
-      slim = slimBootstrap(raw);
+      slim = await loadSlimBootstrapShared();
     } catch (err) {
       const stale = cacheStore.get('bootstrap');
       if (stale) {
@@ -437,11 +470,12 @@ export async function getBootstrapData(): Promise<FplBootstrapPayload> {
       }
       const fallback = await readBundledBootstrapSnapshot();
       if (!fallback) throw err;
-      console.warn('[fplProxy] falling back to bundled bootstrap snapshot');
+      const reason = err instanceof Error ? err.message : String(err);
+      console.warn(`[fplProxy] falling back to bundled bootstrap snapshot: ${reason}`);
       slim = fallback;
     }
 
-    // Non-fatal attachment of rolling 6-GW exponentially weighted form (finished GWs only)
+    // Isolate fixtures/form attachment so enrichment errors never discard live bootstrap data
     const lastFinishedGw = getLastFinishedGw(slim.events);
     if (lastFinishedGw >= 1) {
       try {
@@ -452,13 +486,17 @@ export async function getBootstrapData(): Promise<FplBootstrapPayload> {
           fxPayload.fixtures
         );
         if (Object.keys(formMap).length > 0) {
-          for (const el of slim.elements) {
-            const rf = formMap[el.id];
-            if (rf) el.recentForm = rf;
-          }
+          slim = {
+            ...slim,
+            elements: slim.elements.map((el) => {
+              const rf = formMap[el.id];
+              return rf ? { ...el, recentForm: rf } : el;
+            }),
+          };
         }
-      } catch {
-        // Never fail /api/fpl/bootstrap if rolling form enrichment fails
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        console.warn(`[fplProxy] skipping rolling form enrichment: ${reason}`);
       }
     }
 
@@ -497,7 +535,8 @@ export async function getFixturesData(): Promise<FplFixturesPayload> {
       }
       const fallback = await readBundledFixturesSnapshot();
       if (!fallback) throw err;
-      console.warn('[fplProxy] falling back to bundled fixtures snapshot');
+      const reason = err instanceof Error ? err.message : String(err);
+      console.warn(`[fplProxy] falling back to bundled fixtures snapshot: ${reason}`);
       fixtures = fallback.fixtures;
       fetchedAt = fallback.fetchedAt ?? Date.now();
     }
