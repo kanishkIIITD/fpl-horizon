@@ -41,8 +41,8 @@ export interface FplElement {
   news_added: string | null;
   chance_of_playing_next_round: number | null;
   chance_of_playing_this_round: number | null;
-  transfers_in_event: number;
-  transfers_out_event: number;
+  transfers_in_event?: number;
+  transfers_out_event?: number;
   can_select: boolean;
   can_transact: boolean;
   removed: boolean;
@@ -134,6 +134,7 @@ export interface FplBootstrapPayload {
   nextGw: number;
   fetchedAt: number;
   total_players?: number;
+  totalPlayers?: number;
 }
 
 export interface FplFixture {
@@ -145,6 +146,41 @@ export interface FplFixture {
   team_a_difficulty: number;
   kickoff_time: string | null;
   finished: boolean;
+  started?: boolean;
+  finished_provisional?: boolean;
+  team_h_score?: number | null;
+  team_a_score?: number | null;
+  minutes?: number;
+}
+
+export interface LiveElementStats {
+  minutes: number;
+  goals_scored: number;
+  assists: number;
+  clean_sheets: number;
+  goals_conceded: number;
+  saves: number;
+  bonus: number;
+  bps: number;
+  defensive_contribution: number;
+  yellow_cards: number;
+  red_cards: number;
+  own_goals: number;
+  penalties_saved: number;
+  penalties_missed: number;
+  total_points: number;
+  expected_goals: string;
+  expected_assists: string;
+  expected_goals_conceded: string;
+  fixtureIds: number[];
+  bonusByFixture?: Record<number, number>;
+  bpsByFixture?: Record<number, number>;
+}
+
+export interface LiveGwPayload {
+  gw: number;
+  updatedAt: number;
+  elements: Record<number, LiveElementStats>;
 }
 
 export interface FixtureMarketOdds {
@@ -169,6 +205,58 @@ export interface FplFixturesPayload {
   fetchedAt: number;
 }
 
+export interface ClassicLeagueSummary {
+  id: number;
+  name: string;
+  leagueType: 'x' | 's' | string;
+  entryRank: number;
+  entryLastRank: number;
+  rankCount?: number | null;
+}
+
+export interface ClassicLeagueStandingRow {
+  entry: number;
+  entryName: string;
+  playerName: string;
+  rank: number;
+  lastRank: number;
+  eventTotal: number;
+  total: number;
+}
+
+export interface ClassicLeagueStandingsPayload {
+  league: { id: number; name: string };
+  page: number;
+  hasNext: boolean;
+  standings: ClassicLeagueStandingRow[];
+}
+
+export interface RivalSnapshotPayload {
+  entryId: number;
+  gw: number;
+  picks: FplPick[];
+  activeChip: ChipName | null;
+  eventTransfersCost: number;
+  prevTotalPoints: number;
+  chipsUsed: Array<{ name: string; event: number }>;
+}
+
+export interface ReviewGwBundle {
+  gw: number;
+  picks: FplPick[];
+  activeChip: ChipName | null;
+  live: Record<number, LiveElementStats>;
+  entryHistory: FplHistoryCurrentRow;
+}
+
+export interface ReviewApiPayload {
+  entryId: number;
+  bundles: ReviewGwBundle[];
+  failedGws: number[];
+  history?: FplEntryHistory;
+  transfers?: FplTransferRecord[];
+}
+
 export interface FplEntryInfo {
   id: number;
   name: string;
@@ -181,6 +269,16 @@ export interface FplEntryInfo {
   last_deadline_total_transfers: number;
   current_event: number | null;
   started_event: number;
+  leagues?: {
+    classic?: Array<{
+      id: number;
+      name: string;
+      league_type?: string;
+      entry_rank?: number;
+      entry_last_rank?: number;
+      rank_count?: number | null;
+    }>;
+  };
 }
 
 export interface FplHistoryCurrentRow {
@@ -259,6 +357,8 @@ export interface BaselineState {
   pricesByPlayerId: Record<number, ReconstructedPlayerPrice>;
   usedChips: UsedChipRecord[];
   activeChipInCurrentGw: ChipName | null;
+  classicLeagues?: ClassicLeagueSummary[];
+  liveSelfSnapshot?: RivalSnapshotPayload;
   isDemo?: boolean;
   fetchedAt: number;
 }

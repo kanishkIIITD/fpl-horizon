@@ -5,6 +5,7 @@ import { buildBaselineState } from '@/engine/reconstruct';
 import { getRecentFormSnapshot } from '@/lib/formSnapshot';
 import { getOddsSnapshot } from '@/lib/oddsSnapshot';
 import type {
+  ClassicLeagueStandingsPayload,
   FplBootstrapPayload,
   FplElement,
   FplElementType,
@@ -17,9 +18,12 @@ import type {
   FplTeam,
   FplTransferRecord,
   HydratedManagerPayload,
+  LiveElementStats,
+  LiveGwPayload,
   PositionId,
   PlayerStatus,
   ChipName,
+  RivalSnapshotPayload,
 } from '@/types/fpl';
 
 const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
@@ -79,12 +83,27 @@ function buildAllowedUrl(
     | { kind: 'history'; entryId: number }
     | { kind: 'transfers'; entryId: number }
     | { kind: 'picks'; entryId: number; gw: number }
+    | { kind: 'live'; gw: number }
+    | { kind: 'league'; leagueId: number; page: number }
 ): string {
   switch (target.kind) {
     case 'bootstrap':
       return `${FPL_BASE_URL}/bootstrap-static/`;
     case 'fixtures':
       return `${FPL_BASE_URL}/fixtures/`;
+    case 'live':
+      assertPositiveInt(target.gw, 'Gameweek');
+      if (target.gw > 38) {
+        throw new FplUpstreamError(400, 'Invalid Gameweek (must be 1–38).');
+      }
+      return `${FPL_BASE_URL}/event/${target.gw}/live/`;
+    case 'league':
+      assertPositiveInt(target.leagueId, 'League ID');
+      assertPositiveInt(target.page, 'Page');
+      if (target.page > 10) {
+        throw new FplUpstreamError(400, 'Invalid page (must be 1–10).');
+      }
+      return `${FPL_BASE_URL}/leagues-classic/${target.leagueId}/standings/?page_standings=${target.page}`;
     case 'entry':
       assertPositiveInt(target.entryId, 'Team ID');
       return `${FPL_BASE_URL}/entry/${target.entryId}/`;
@@ -106,6 +125,41 @@ function buildAllowedUrl(
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+  staggerMs = 60
+): Promise<PromiseSettledResult<R>[]> {
+  if (items.length === 0) return [];
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  let nextIdx = 0;
+
+  async function worker(workerIndex: number): Promise<void> {
+    if (staggerMs > 0 && workerIndex > 0) {
+      await sleep(workerIndex * staggerMs);
+    }
+    while (true) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      if (idx >= items.length) return;
+      try {
+        const value = await fn(items[idx]);
+        results[idx] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[idx] = { status: 'rejected', reason };
+      }
+      if (staggerMs > 0 && nextIdx < items.length) {
+        await sleep(staggerMs);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, (_, i) => worker(i)));
+  return results;
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -409,6 +463,7 @@ function slimBootstrap(raw: RawBootstrap): FplBootstrapPayload {
     currentGw,
     nextGw,
     total_players: Number(raw.total_players ?? 0),
+    totalPlayers: Number(raw.total_players ?? 0),
     fetchedAt: Date.now(),
   };
 }
@@ -525,6 +580,23 @@ export async function getFixturesData(): Promise<FplFixturesPayload> {
             ? null
             : String(f.kickoff_time),
         finished: Boolean(f.finished),
+        ...(f.started !== undefined ? { started: Boolean(f.started) } : {}),
+        ...(f.finished_provisional !== undefined
+          ? { finished_provisional: Boolean(f.finished_provisional) }
+          : {}),
+        ...(f.team_h_score !== undefined
+          ? {
+              team_h_score:
+                f.team_h_score === null ? null : Number(f.team_h_score),
+            }
+          : {}),
+        ...(f.team_a_score !== undefined
+          ? {
+              team_a_score:
+                f.team_a_score === null ? null : Number(f.team_a_score),
+            }
+          : {}),
+        ...(f.minutes !== undefined ? { minutes: Number(f.minutes ?? 0) } : {}),
       }));
       fetchedAt = Date.now();
     } catch (err) {
@@ -624,6 +696,256 @@ export async function getHydratedManager(
       nextGw: bootstrap.nextGw,
       fetchedAt: Date.now(),
     });
+  });
+}
+
+interface RawLiveExplainStat {
+  identifier?: string;
+  points?: number;
+  value?: number;
+}
+
+interface RawLiveExplainFixture {
+  fixture?: number;
+  stats?: RawLiveExplainStat[];
+}
+
+interface RawLiveResponse {
+  elements?: Array<{
+    id: number;
+    stats?: Record<string, unknown>;
+    explain?: RawLiveExplainFixture[];
+  }>;
+}
+
+export async function getLiveGwData(
+  gw: number,
+  isFinished = false
+): Promise<LiveGwPayload> {
+  assertPositiveInt(gw, 'Gameweek');
+  if (gw > 38) {
+    throw new FplUpstreamError(400, 'Invalid Gameweek (must be 1–38).');
+  }
+  const ttlMs = isFinished ? 24 * 60 * 60 * 1000 : 45 * 1000;
+  const revalidateSeconds = isFinished ? 86400 : 45;
+
+  return getCached(`live:${gw}`, ttlMs, async () => {
+    const raw = await fetchJsonWithTimeout<RawLiveResponse>(
+      buildAllowedUrl({ kind: 'live', gw }),
+      { revalidateSeconds }
+    );
+    const elements: Record<number, LiveElementStats> = {};
+    for (const entry of raw.elements ?? []) {
+      const st = entry.stats ?? {};
+      const explainList = Array.isArray(entry.explain) ? entry.explain : [];
+      const fixtureIds: number[] = [];
+      const bonusByFixture: Record<number, number> = {};
+      for (const ex of explainList) {
+        if (typeof ex.fixture === 'number') {
+          fixtureIds.push(ex.fixture);
+          const bonusItem = (ex.stats ?? []).find((s) => s.identifier === 'bonus');
+          if (bonusItem && typeof bonusItem.points === 'number') {
+            bonusByFixture[ex.fixture] = bonusItem.points;
+          }
+        }
+      }
+      elements[Number(entry.id)] = {
+        minutes: Number(st.minutes ?? 0),
+        goals_scored: Number(st.goals_scored ?? 0),
+        assists: Number(st.assists ?? 0),
+        clean_sheets: Number(st.clean_sheets ?? 0),
+        goals_conceded: Number(st.goals_conceded ?? 0),
+        saves: Number(st.saves ?? 0),
+        bonus: Number(st.bonus ?? 0),
+        bps: Number(st.bps ?? 0),
+        defensive_contribution: Number(st.defensive_contribution ?? 0),
+        yellow_cards: Number(st.yellow_cards ?? 0),
+        red_cards: Number(st.red_cards ?? 0),
+        own_goals: Number(st.own_goals ?? 0),
+        penalties_saved: Number(st.penalties_saved ?? 0),
+        penalties_missed: Number(st.penalties_missed ?? 0),
+        total_points: Number(st.total_points ?? 0),
+        expected_goals: String(st.expected_goals ?? '0.00'),
+        expected_assists: String(st.expected_assists ?? '0.00'),
+        expected_goals_conceded: String(st.expected_goals_conceded ?? '0.00'),
+        fixtureIds,
+        ...(Object.keys(bonusByFixture).length > 0 ? { bonusByFixture } : {}),
+      };
+    }
+
+    return {
+      gw,
+      updatedAt: Date.now(),
+      elements,
+    };
+  });
+}
+
+export async function getManagerGwPicks(
+  entryId: number,
+  gw: number,
+  isFinished: boolean
+): Promise<FplPicksResponse> {
+  assertPositiveInt(entryId, 'Team ID');
+  assertPositiveInt(gw, 'Gameweek');
+  if (gw > 38) {
+    throw new FplUpstreamError(400, 'Invalid Gameweek (must be 1–38).');
+  }
+
+  if (!isFinished) {
+    return fetchJsonWithTimeout<FplPicksResponse>(
+      buildAllowedUrl({ kind: 'picks', entryId, gw })
+    );
+  }
+
+  return getCached(`picks:${entryId}:${gw}`, 24 * 60 * 60 * 1000, async () =>
+    fetchJsonWithTimeout<FplPicksResponse>(
+      buildAllowedUrl({ kind: 'picks', entryId, gw }),
+      { revalidateSeconds: 86400 }
+    )
+  );
+}
+
+export async function getManagerMeta(entryId: number): Promise<{
+  history: FplEntryHistory;
+  transfers: FplTransferRecord[];
+}> {
+  assertPositiveInt(entryId, 'Team ID');
+  const validChipNames = new Set<ChipName>([
+    'wildcard',
+    'freehit',
+    'bboost',
+    '3xc',
+  ]);
+
+  return getCached(`meta:${entryId}`, ENTRY_TTL_MS, async () => {
+    const [rawHistory, transfers] = await Promise.all([
+      fetchJsonWithTimeout<{
+        current?: FplEntryHistory['current'];
+        chips?: Array<{ name: string; event: number; time: string }>;
+      }>(buildAllowedUrl({ kind: 'history', entryId })),
+      fetchJsonWithTimeout<FplTransferRecord[]>(
+        buildAllowedUrl({ kind: 'transfers', entryId })
+      ),
+    ]);
+
+    const history: FplEntryHistory = {
+      current: rawHistory.current ?? [],
+      chips: (rawHistory.chips ?? []).filter(
+        (c): c is { name: ChipName; event: number; time: string } =>
+          validChipNames.has(c.name as ChipName)
+      ),
+    };
+
+    return {
+      history,
+      transfers: Array.isArray(transfers) ? transfers : [],
+    };
+  });
+}
+
+interface RawClassicLeagueResponse {
+  league?: { id?: number; name?: string };
+  standings?: {
+    has_next?: boolean;
+    results?: Array<{
+      entry?: number;
+      entry_name?: string;
+      player_name?: string;
+      rank?: number;
+      last_rank?: number;
+      event_total?: number;
+      total?: number;
+    }>;
+  };
+}
+
+export async function getClassicLeagueStandings(
+  leagueId: number,
+  page = 1
+): Promise<ClassicLeagueStandingsPayload> {
+  assertPositiveInt(leagueId, 'League ID');
+  assertPositiveInt(page, 'Page');
+  if (page > 10) {
+    throw new FplUpstreamError(400, 'Invalid page (must be 1–10).');
+  }
+
+  return getCached(`league:${leagueId}:${page}`, 120 * 1000, async () => {
+    const raw = await fetchJsonWithTimeout<RawClassicLeagueResponse>(
+      buildAllowedUrl({ kind: 'league', leagueId, page }),
+      { revalidateSeconds: 120 }
+    );
+    return {
+      league: {
+        id: Number(raw.league?.id ?? leagueId),
+        name: String(raw.league?.name ?? `League ${leagueId}`),
+      },
+      page,
+      hasNext: Boolean(raw.standings?.has_next),
+      standings: (raw.standings?.results ?? []).map((r) => ({
+        entry: Number(r.entry ?? 0),
+        entryName: String(r.entry_name ?? ''),
+        playerName: String(r.player_name ?? ''),
+        rank: Number(r.rank ?? 0),
+        lastRank: Number(r.last_rank ?? 0),
+        eventTotal: Number(r.event_total ?? 0),
+        total: Number(r.total ?? 0),
+      })),
+    };
+  });
+}
+
+export async function getRivalSnapshot(
+  entryId: number,
+  gw: number,
+  isFinished: boolean
+): Promise<RivalSnapshotPayload> {
+  assertPositiveInt(entryId, 'Team ID');
+  assertPositiveInt(gw, 'Gameweek');
+  if (gw > 38) {
+    throw new FplUpstreamError(400, 'Invalid Gameweek (must be 1–38).');
+  }
+
+  const ttlMs = isFinished ? 10 * 60 * 1000 : 60 * 1000;
+  return getCached(`rival:${entryId}:${gw}`, ttlMs, async () => {
+    const [picksRes, rawHistory] = await Promise.all([
+      getManagerGwPicks(entryId, gw, isFinished),
+      fetchJsonWithTimeout<{
+        current?: FplEntryHistory['current'];
+        chips?: Array<{ name: string; event: number }>;
+      }>(
+        buildAllowedUrl({ kind: 'history', entryId }),
+        isFinished ? { revalidateSeconds: 300 } : undefined
+      ),
+    ]);
+
+    if (!picksRes?.picks || picksRes.picks.length === 0) {
+      throw new FplUpstreamError(
+        404,
+        `No squad picks found for Team ID ${entryId} in Gameweek ${gw}.`
+      );
+    }
+
+    const priorRows = (rawHistory.current ?? [])
+      .filter((row) => row.event < gw)
+      .sort((a, b) => a.event - b.event);
+    const prevTotalPoints =
+      gw <= 1 || priorRows.length === 0
+        ? 0
+        : Number(priorRows[priorRows.length - 1].total_points ?? 0);
+
+    return {
+      entryId,
+      gw,
+      picks: picksRes.picks,
+      activeChip: picksRes.active_chip ?? null,
+      eventTransfersCost: Number(picksRes.entry_history?.event_transfers_cost ?? 0),
+      prevTotalPoints,
+      chipsUsed: (rawHistory.chips ?? []).map((c) => ({
+        name: String(c.name),
+        event: Number(c.event),
+      })),
+    };
   });
 }
 

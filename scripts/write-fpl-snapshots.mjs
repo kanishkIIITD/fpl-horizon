@@ -149,6 +149,7 @@ export function slimBootstrapPayload(raw) {
     currentGw,
     nextGw,
     total_players: Number(raw.total_players ?? 0),
+    totalPlayers: Number(raw.total_players ?? 0),
     fetchedAt: Date.now(),
   };
 }
@@ -166,6 +167,17 @@ export function slimFixturesPayload(raw) {
         ? null
         : String(f.kickoff_time),
     finished: Boolean(f.finished),
+    ...(f.started !== undefined ? { started: Boolean(f.started) } : {}),
+    ...(f.finished_provisional !== undefined
+      ? { finished_provisional: Boolean(f.finished_provisional) }
+      : {}),
+    ...(f.team_h_score !== undefined
+      ? { team_h_score: f.team_h_score === null ? null : Number(f.team_h_score) }
+      : {}),
+    ...(f.team_a_score !== undefined
+      ? { team_a_score: f.team_a_score === null ? null : Number(f.team_a_score) }
+      : {}),
+    ...(f.minutes !== undefined ? { minutes: Number(f.minutes ?? 0) } : {}),
   }));
   return { fixtures, fetchedAt: Date.now() };
 }

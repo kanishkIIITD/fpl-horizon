@@ -1,7 +1,9 @@
 'use client';
 
 import {
+  Activity,
   AlertTriangle,
+  BarChart3,
   CalendarRange,
   Cpu,
   Crown,
@@ -10,6 +12,7 @@ import {
   Loader2,
   RotateCcw,
   SlidersHorizontal,
+  Swords,
   Users,
   Wand2,
   X,
@@ -65,6 +68,9 @@ const VIEW_TABS: Array<{ id: MainViewMode; label: string; icon: typeof LayoutGri
   { id: 'captaincy', label: 'Captaincy', icon: Crown },
   { id: 'template', label: 'Template & EO', icon: Users },
   { id: 'optimizer', label: 'Optimizer', icon: Cpu },
+  { id: 'live', label: 'Live', icon: Activity },
+  { id: 'review', label: 'Review', icon: BarChart3 },
+  { id: 'leagues', label: 'Leagues', icon: Swords },
 ];
 
 export function CommandLayers({
@@ -99,10 +105,10 @@ export function CommandLayers({
       {/* Layer 2 — Unified Navigation & Manager Identity Strip */}
       <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex w-full max-w-[1920px] flex-wrap items-center justify-between gap-3 px-4 py-2 xl:px-8">
-          {/* Segmented View Tabs */}
+          {/* Segmented View Tabs (desktop only; Mobile Quick Switcher owns < lg) */}
           <nav
             aria-label="Primary views"
-            className="flex items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5"
+            className="hidden lg:flex items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5"
           >
             {VIEW_TABS.map(({ id, label, icon: Icon }) => {
               const active = mainView === id;
@@ -186,9 +192,9 @@ export function CommandLayers({
       {/* Layer 3 — Integrated Planner Command Bar */}
       <div className="mx-auto w-full max-w-[1920px] px-4 pt-3 xl:px-8">
         <div className="surface-card flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3 py-2">
-          {/* Left: GW Timeline Pills + 5W/8W toggle */}
-          <div className="flex flex-1 min-w-[280px] items-center gap-2 overflow-x-auto">
-            <div className="flex items-center gap-1">
+          {/* Left: GW Timeline Pills + 5W/8W toggle (wrap cleanly without clipping 5W/8W) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               {timeline.map((g) => {
                 const ev = eventsById.get(g.gw);
                 const selected = g.gw === gwData.gw;
@@ -203,7 +209,7 @@ export function CommandLayers({
                     onClick={() => onSelectGw(g.gw)}
                     title={ev ? formatDeadlineLocal(ev.deadline_time) : undefined}
                     className={[
-                      'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-xs font-semibold tabular-nums transition-all cursor-pointer',
+                      'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 font-mono text-xs font-semibold tabular-nums transition-all cursor-pointer',
                       selected
                         ? 'border-emerald-500/70 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/25'
                         : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
@@ -307,7 +313,7 @@ export function CommandLayers({
                         ? 'border-indigo-500 bg-indigo-600 text-white cursor-pointer'
                         : avail.available
                           ? 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-indigo-400 hover:bg-indigo-500/10 cursor-pointer'
-                          : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-slate-600 dark:text-[var(--text-muted)] opacity-80 dark:opacity-55 cursor-not-allowed line-through',
+                          : 'border-[var(--border-strong)]/70 bg-[var(--bg-subtle)] text-slate-700 dark:text-slate-300 opacity-90 cursor-not-allowed line-through',
                     ].join(' ')}
                   >
                     {CHIP_LABELS[chip].short}

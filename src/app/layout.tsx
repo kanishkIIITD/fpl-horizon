@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Analytics } from '@vercel/analytics/next';
 import { JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
@@ -16,9 +16,36 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'FPL Horizon — 5-Gameweek Transfer Planner',
+  metadataBase: new URL('https://fplhorizon.vercel.app'),
+  title: 'FPL Horizon — Quantitative FPL Planner & Live Matchday',
   description:
-    'Import any live Fantasy Premier League squad and plan transfers, lineups, captains, bench order, chips, and HiGHS MILP optimizations across 5 to 8 Gameweeks.',
+    'Zero-DB Fantasy Premier League planner powered by Dixon-Coles bookmaker odds, HiGHS MILP optimization, Live Matchday Active EO, Season Review, and Mini-League Spy.',
+  openGraph: {
+    title: 'FPL Horizon — Quantitative FPL Planner & Live Matchday',
+    description:
+      'Import any live FPL squad for 5–8 GW planning with Dixon-Coles odds, HiGHS MILP optimization, Live Matchday Active EO, Season Review, and Mini-League Spy.',
+    url: 'https://fplhorizon.vercel.app',
+    siteName: 'FPL Horizon',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'FPL Horizon — Quantitative FPL Planner & Live Matchday',
+    description:
+      'Zero-DB FPL planner powered by Dixon-Coles odds, HiGHS MILP optimization, Live Matchday Active EO, Season Review, and Mini-League Spy.',
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'FPL Horizon',
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#090d16' },
+    { media: '(prefers-color-scheme: light)', color: '#f4f6fa' },
+  ],
 };
 
 const themeInitScript = `

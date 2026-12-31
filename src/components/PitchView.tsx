@@ -23,6 +23,8 @@ interface PitchViewProps {
   lockedSet: Set<number>;
   excludedSet: Set<number>;
   minutesOverrides: Record<number, number>;
+  matchesPlayedByTeam?: Map<number, number>;
+  totalPlayers?: number;
   selectedPlayerId: number | null;
   swapSourcePlayerId: number | null;
   pendingTransferOutId: number | null;
@@ -129,6 +131,8 @@ export function PitchView({
   lockedSet,
   excludedSet,
   minutesOverrides,
+  matchesPlayedByTeam,
+  totalPlayers,
   selectedPlayerId,
   swapSourcePlayerId,
   pendingTransferOutId,
@@ -269,6 +273,8 @@ export function PitchView({
                       isMinutesOverridden={minutesOverrides[id] !== undefined}
                       isLocked={lockedSet.has(id)}
                       isExcluded={excludedSet.has(id)}
+                      matchesPlayedByTeam={matchesPlayedByTeam}
+                      totalPlayers={totalPlayers}
                       fixtureIndex={fixtureIndex}
                       isSelected={
                         swapSourcePlayerId === id || selectedPlayerId === id
@@ -318,6 +324,8 @@ export function PitchView({
                   isMinutesOverridden={minutesOverrides[id] !== undefined}
                   isLocked={lockedSet.has(id)}
                   isExcluded={excludedSet.has(id)}
+                  matchesPlayedByTeam={matchesPlayedByTeam}
+                  totalPlayers={totalPlayers}
                   fixtureIndex={fixtureIndex}
                   isSelected={
                     swapSourcePlayerId === id || selectedPlayerId === id

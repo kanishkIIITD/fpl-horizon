@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
+  BarChart3,
   CalendarRange,
   CheckCircle2,
   ClipboardList,
@@ -14,6 +16,7 @@ import {
   Search,
   Sparkles,
   Star,
+  Swords,
   Users,
   X,
 } from 'lucide-react';
@@ -39,6 +42,10 @@ import { Watchlist } from '@/components/Watchlist';
 import { OverridesModal } from '@/components/OverridesModal';
 import { ComparePlansModal } from '@/components/ComparePlansModal';
 import { ModelInfoModal } from '@/components/ModelInfoModal';
+import { PlayerCompareModal } from '@/components/PlayerCompareModal';
+import { LiveMatchdayView } from '@/components/LiveMatchdayView';
+import { SeasonReviewView } from '@/components/SeasonReviewView';
+import { MiniLeagueView } from '@/components/MiniLeagueView';
 import {
   PlayerDetailDrawer,
   type DrawerOwnedContext,
@@ -64,6 +71,8 @@ export function PlannerApp() {
   const [marketDrawerOpen, setMarketDrawerOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [modelInfoOpen, setModelInfoOpen] = useState(false);
+  const [comparePlayerIds, setComparePlayerIds] = useState<number[]>([]);
+  const [playerCompareOpen, setPlayerCompareOpen] = useState(false);
   const [swapSourcePlayerId, setSwapSourcePlayerId] = useState<number | null>(null);
   const [dismissedStalePlanIds, setDismissedStalePlanIds] = useState<
     Record<string, boolean>
@@ -313,6 +322,28 @@ export function PlannerApp() {
     }
   }, [activePlan, timeline, elementsById, showToast]);
 
+  const handleToggleCompare = useCallback(
+    (playerId: number) => {
+      setComparePlayerIds((prev) => {
+        if (prev.includes(playerId)) {
+          const next = prev.filter((id) => id !== playerId);
+          if (next.length < 2) setPlayerCompareOpen(false);
+          return next;
+        }
+        if (prev.length >= 3) {
+          showToast('You can compare up to 3 players at once.', 'err');
+          return prev;
+        }
+        const next = [...prev, playerId];
+        if (next.length === 2) {
+          showToast('2 players queued — click Compare to view side-by-side.', 'ok');
+        }
+        return next;
+      });
+    },
+    [showToast]
+  );
+
   // Keyboard GW navigation ([ / ]) when no overlay is open and not typing
   useEffect(() => {
     if (
@@ -321,6 +352,7 @@ export function PlannerApp() {
       overridesOpen ||
       compareOpen ||
       modelInfoOpen ||
+      playerCompareOpen ||
       marketDrawerOpen
     ) {
       return;
@@ -354,6 +386,7 @@ export function PlannerApp() {
     overridesOpen,
     compareOpen,
     modelInfoOpen,
+    playerCompareOpen,
     marketDrawerOpen,
     currentGwData?.gw,
     activeGw,
@@ -775,6 +808,9 @@ export function PlannerApp() {
             fixtureIndex={fixtureIndex}
             playerXPts={horizonProjections.playerXPts}
             playerBreakdowns={horizonProjections.playerBreakdowns}
+            matchesPlayedByTeam={horizonProjections.clubProjections.matchesPlayedByTeam}
+            totalPlayers={bootstrap.totalPlayers ?? bootstrap.total_players}
+            compareIds={comparePlayerIds}
             templateSnapshot={templateSnapshot}
             pendingTransferOutId={pendingTransferOutId}
             watchlistIds={activePlan.watchlistIds}
@@ -782,6 +818,8 @@ export function PlannerApp() {
             initialClubId={marketSeed.clubId}
             onCancelTransferOut={cancelTransferOut}
             onInspectPlayer={setInspectPlayerId}
+            onToggleCompare={handleToggleCompare}
+            onOpenCompare={() => setPlayerCompareOpen(true)}
             onTransferIn={(outId, inId) => {
               const outName = elementsById.get(outId)?.web_name ?? '';
               const inName = elementsById.get(inId)?.web_name ?? '';
@@ -808,6 +846,8 @@ export function PlannerApp() {
         onPlanContextChange={() => {
           setMarketDrawerOpen(false);
           setSwapSourcePlayerId(null);
+          setComparePlayerIds([]);
+          setPlayerCompareOpen(false);
           setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1 }));
         }}
         onComparePlans={() => setCompareOpen(true)}
@@ -820,7 +860,7 @@ export function PlannerApp() {
         <div
           role="status"
           className={[
-            'fixed bottom-4 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-2xl',
+            'pointer-events-none fixed top-16 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-2xl',
             toast.kind === 'ok'
               ? 'border-emerald-500/40 bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-300'
               : 'border-rose-500/40 bg-[var(--bg-surface)] text-rose-700 dark:text-rose-300',
@@ -836,7 +876,7 @@ export function PlannerApp() {
             <button
               type="button"
               onClick={handleUndo}
-              className="ml-1 shrink-0 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+              className="pointer-events-auto ml-1 shrink-0 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
               title="Undo (Ctrl+Z)"
             >
               Undo
@@ -941,7 +981,13 @@ export function PlannerApp() {
                       ? 'template'
                       : v === 'optimizer'
                         ? 'optimizer'
-                        : 'squad'
+                        : v === 'live'
+                          ? 'live'
+                          : v === 'review'
+                            ? 'review'
+                            : v === 'leagues'
+                              ? 'leagues'
+                              : 'squad'
               );
             }}
             onSelectGw={setActiveGw}
@@ -1020,6 +1066,9 @@ export function PlannerApp() {
                 { id: 'captaincy', label: 'Cap', icon: Crown },
                 { id: 'template', label: 'EO%', icon: Users },
                 { id: 'optimizer', label: 'Opt', icon: Cpu },
+                { id: 'live', label: 'Live', icon: Activity },
+                { id: 'review', label: 'Review', icon: BarChart3 },
+                { id: 'leagues', label: 'Leagues', icon: Swords },
                 {
                   id: 'log',
                   label: `Log${totalTransfers > 0 ? `(${totalTransfers})` : ''}`,
@@ -1070,6 +1119,8 @@ export function PlannerApp() {
                   lockedSet={lockedSet}
                   excludedSet={excludedSet}
                   minutesOverrides={prefs.minutesOverrides}
+                  matchesPlayedByTeam={horizonProjections.clubProjections.matchesPlayedByTeam}
+                  totalPlayers={bootstrap.totalPlayers ?? bootstrap.total_players}
                   selectedPlayerId={selectedPlayerId}
                   swapSourcePlayerId={swapSourcePlayerId}
                   pendingTransferOutId={pendingTransferOutId}
@@ -1077,7 +1128,9 @@ export function PlannerApp() {
                     inspectPlayerId !== null ||
                     overridesOpen ||
                     marketDrawerOpen ||
-                    compareOpen
+                    compareOpen ||
+                    playerCompareOpen ||
+                    modelInfoOpen
                   }
                   onInspectPlayer={setInspectPlayerId}
                   onSwapPlayers={(a, b) => {
@@ -1148,6 +1201,35 @@ export function PlannerApp() {
                   onInspectPlayer={setInspectPlayerId}
                   onToggleWatchlist={toggleWatchlist}
                   onTargetPlayer={handleTargetPlayer}
+                />
+              ) : mainView === 'live' ? (
+                <LiveMatchdayView
+                  currentGw={bootstrap.currentGw}
+                  baseline={activePlan.baseline}
+                  elements={bootstrap.elements}
+                  elementsById={elementsById}
+                  teamsById={teamsById}
+                  fixtures={fixturesData.fixtures}
+                  onInspectPlayer={setInspectPlayerId}
+                />
+              ) : mainView === 'review' ? (
+                <SeasonReviewView
+                  key={`rev-${activePlan.entryId}`}
+                  baseline={activePlan.baseline}
+                  events={bootstrap.events}
+                  fixtures={fixturesData.fixtures}
+                  elementsById={elementsById}
+                  onInspectPlayer={setInspectPlayerId}
+                />
+              ) : mainView === 'leagues' ? (
+                <MiniLeagueView
+                  key={`lg-${activePlan.id}`}
+                  baseline={activePlan.baseline}
+                  currentGw={bootstrap.currentGw}
+                  elementsById={elementsById}
+                  teamsById={teamsById}
+                  fixtures={fixturesData.fixtures}
+                  onInspectPlayer={setInspectPlayerId}
                 />
               ) : (
                 <OptimizerView
@@ -1251,13 +1333,40 @@ export function PlannerApp() {
             }
             isLocked={inspectedEl ? lockedSet.has(inspectedEl.id) : false}
             isExcluded={inspectedEl ? excludedSet.has(inspectedEl.id) : false}
+            isCompared={
+              inspectedEl ? comparePlayerIds.includes(inspectedEl.id) : false
+            }
+            teamMatchesPlayed={
+              inspectedEl
+                ? horizonProjections.clubProjections.matchesPlayedByTeam.get(
+                    inspectedEl.team
+                  )
+                : undefined
+            }
+            totalPlayers={bootstrap.totalPlayers ?? bootstrap.total_players}
             minutesOverride={inspectedEl ? prefs.minutesOverrides[inspectedEl.id] : undefined}
             ownedContext={inspectedOwnedContext}
             onClose={() => setInspectPlayerId(null)}
             onToggleWatchlist={toggleWatchlist}
             onToggleLock={toggleLockPlayer}
             onToggleExclude={toggleExcludePlayer}
+            onToggleCompare={handleToggleCompare}
             onSetMinutesOverride={setMinutesOverride}
+          />
+
+          <PlayerCompareModal
+            open={playerCompareOpen && comparePlayerIds.length >= 2}
+            playerIds={comparePlayerIds}
+            elementsById={elementsById}
+            teamsById={teamsById}
+            playerBreakdowns={horizonProjections.playerBreakdowns}
+            clubProjections={horizonProjections.clubProjections}
+            templateSnapshot={templateSnapshot}
+            activeGw={currentGwData.gw}
+            horizonGws={horizonGws}
+            totalPlayers={bootstrap.totalPlayers ?? bootstrap.total_players}
+            onRemovePlayer={handleToggleCompare}
+            onClose={() => setPlayerCompareOpen(false)}
           />
 
           <ComparePlansModal

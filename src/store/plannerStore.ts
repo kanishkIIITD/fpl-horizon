@@ -26,7 +26,10 @@ export type MainViewMode =
   | 'ticker'
   | 'captaincy'
   | 'template'
-  | 'optimizer';
+  | 'optimizer'
+  | 'live'
+  | 'review'
+  | 'leagues';
 export type RightTabMode = 'market' | 'log' | 'watchlist';
 export type MobileTabMode =
   | 'squad'
@@ -35,6 +38,9 @@ export type MobileTabMode =
   | 'captaincy'
   | 'template'
   | 'optimizer'
+  | 'live'
+  | 'review'
+  | 'leagues'
   | 'log';
 
 export interface OptimizerPrefs {
@@ -517,13 +523,22 @@ export const usePlannerStore = create<PlannerStoreState>()(
                   ? 'template'
                   : mobileTab === 'optimizer'
                     ? 'optimizer'
-                    : mobileTab === 'squad' &&
-                        (state.mainView === 'ticker' ||
-                          state.mainView === 'captaincy' ||
-                          state.mainView === 'template' ||
-                          state.mainView === 'optimizer')
-                      ? 'pitch'
-                      : state.mainView,
+                    : mobileTab === 'live'
+                      ? 'live'
+                      : mobileTab === 'review'
+                        ? 'review'
+                        : mobileTab === 'leagues'
+                          ? 'leagues'
+                          : mobileTab === 'squad' &&
+                              (state.mainView === 'ticker' ||
+                                state.mainView === 'captaincy' ||
+                                state.mainView === 'template' ||
+                                state.mainView === 'optimizer' ||
+                                state.mainView === 'live' ||
+                                state.mainView === 'review' ||
+                                state.mainView === 'leagues')
+                            ? 'pitch'
+                            : state.mainView,
         })),
       setSelectedPlayerId: (selectedPlayerId) => set({ selectedPlayerId }),
       setInspectPlayerId: (inspectPlayerId) => set({ inspectPlayerId }),

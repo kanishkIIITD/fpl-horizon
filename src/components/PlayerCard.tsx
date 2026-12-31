@@ -1,8 +1,9 @@
 'use client';
 
 import { memo, useState } from 'react';
-import { Ban, Lock } from 'lucide-react';
+import { Ban, Lock, TrendingDown, TrendingUp } from 'lucide-react';
 import { formatMoney } from '@/engine/constants';
+import { getTransferMomentum, getYellowCardRisk } from '@/engine/signals';
 import { getFdrClasses, getStatusMeta } from '@/lib/fplVisuals';
 import { ClubJerseyImg } from '@/components/FplAssets';
 import type {
@@ -26,6 +27,8 @@ interface PlayerCardProps {
   isMinutesOverridden?: boolean;
   isLocked?: boolean;
   isExcluded?: boolean;
+  matchesPlayedByTeam?: Map<number, number>;
+  totalPlayers?: number;
   fixtureIndex: Map<number, Map<number, PlayerFixturePill[]>>;
   isSelected?: boolean;
   isSwapTarget?: boolean;
@@ -49,6 +52,8 @@ export const PlayerCard = memo(function PlayerCard({
   isMinutesOverridden,
   isLocked,
   isExcluded,
+  matchesPlayedByTeam,
+  totalPlayers,
   fixtureIndex,
   isSelected = false,
   isSwapTarget = false,
@@ -81,6 +86,12 @@ export const PlayerCard = memo(function PlayerCard({
         : element.direct_freekicks_order === 1
           ? 'FK'
           : null;
+  const ycRisk = matchesPlayedByTeam
+    ? getYellowCardRisk(element, matchesPlayedByTeam.get(element.team) ?? 0)
+    : { level: null, label: '', tooltip: '' };
+  const momentum = totalPlayers !== undefined
+    ? getTransferMomentum(element, totalPlayers)
+    : { direction: 'neutral' as const, net: 0, momentumRatio: 0, label: '', tooltip: '' };
 
   return (
     <div className="relative flex flex-col items-center">
@@ -147,7 +158,7 @@ export const PlayerCard = memo(function PlayerCard({
             </span>
           </div>
 
-          {/* Bottom-Left: Injury/Doubt dot + Lock/Exclude */}
+          {/* Bottom-Left: Injury/Doubt dot + Lock/Exclude + YC ban risk / momentum */}
           <div className="absolute bottom-1 left-1 flex items-center gap-0.5">
             {statusMeta ? (
               <span
@@ -156,6 +167,23 @@ export const PlayerCard = memo(function PlayerCard({
                 onMouseEnter={() => setShowNews(true)}
                 onMouseLeave={() => setShowNews(false)}
               />
+            ) : null}
+            {ycRisk.level === 'ban_imminent' ? (
+              <span
+                className="rounded bg-amber-500/90 px-0.5 py-[1px] font-mono text-[6.5px] font-extrabold text-zinc-950 leading-none shadow"
+                title={ycRisk.tooltip}
+              >
+                {ycRisk.label.replace(' ', '')}
+              </span>
+            ) : null}
+            {momentum.direction === 'rising_fast' ? (
+              <span title={momentum.tooltip} className="inline-flex">
+                <TrendingUp className="h-2.5 w-2.5 text-emerald-400 drop-shadow" />
+              </span>
+            ) : momentum.direction === 'falling_fast' ? (
+              <span title={momentum.tooltip} className="inline-flex">
+                <TrendingDown className="h-2.5 w-2.5 text-rose-400 drop-shadow" />
+              </span>
             ) : null}
             {isLocked ? (
               <Lock className="h-2.5 w-2.5 text-emerald-400 drop-shadow" />

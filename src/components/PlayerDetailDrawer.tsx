@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Ban,
+  Columns2,
   Crown,
   Edit3,
   Lock,
@@ -19,6 +20,11 @@ import {
   X,
 } from 'lucide-react';
 import { formatMoney, POSITION_SHORT } from '@/engine/constants';
+import {
+  getTransferMomentum,
+  getYellowCardRisk,
+  isDefConStandout,
+} from '@/engine/signals';
 import { getStatusMeta } from '@/lib/fplVisuals';
 import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import { ClubCrestImg, PlayerPhotoImg } from '@/components/FplAssets';
@@ -57,12 +63,16 @@ interface PlayerDetailDrawerProps {
   isWatched: boolean;
   isLocked: boolean;
   isExcluded: boolean;
+  isCompared?: boolean;
+  teamMatchesPlayed?: number;
+  totalPlayers?: number;
   minutesOverride: number | undefined;
   ownedContext?: DrawerOwnedContext;
   onClose: () => void;
   onToggleWatchlist: (id: number) => void;
   onToggleLock: (id: number) => void;
   onToggleExclude: (id: number) => void;
+  onToggleCompare?: (id: number) => void;
   onSetMinutesOverride: (id: number, mins: number | undefined) => void;
 }
 
@@ -77,12 +87,16 @@ export function PlayerDetailDrawer({
   isWatched,
   isLocked,
   isExcluded,
+  isCompared = false,
+  teamMatchesPlayed,
+  totalPlayers,
   minutesOverride,
   ownedContext,
   onClose,
   onToggleWatchlist,
   onToggleLock,
   onToggleExclude,
+  onToggleCompare,
   onSetMinutesOverride,
 }: PlayerDetailDrawerProps) {
   useBodyScrollLock(Boolean(element));
@@ -115,7 +129,14 @@ export function PlayerDetailDrawer({
         ? (xgi / element.minutes) * 90
         : 0;
   const defcon90 = element.defensive_contribution_per_90 ?? 0;
-  const netTr = element.transfers_in_event - element.transfers_out_event;
+  const netTr = (element.transfers_in_event ?? 0) - (element.transfers_out_event ?? 0);
+  const mp =
+    teamMatchesPlayed ??
+    clubProjections?.matchesPlayedByTeam.get(element.team) ??
+    0;
+  const ycRisk = getYellowCardRisk(element, mp);
+  const momentum = getTransferMomentum(element, totalPlayers);
+  const dcStandout = isDefConStandout(element);
   const horizonTotal = gws.reduce(
     (s, gw) => s + (breakdownsByGw?.get(gw)?.totalXPts ?? 0),
     0
@@ -199,6 +220,43 @@ export function PlayerDetailDrawer({
                 {element.direct_freekicks_order === 1 ? (
                   <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[9px] font-bold text-purple-700 dark:text-purple-300">
                     FK #1
+                  </span>
+                ) : null}
+                {ycRisk.level ? (
+                  <span
+                    title={ycRisk.tooltip}
+                    className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                      ycRisk.level === 'ban_imminent'
+                        ? 'border-amber-500/55 bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                        : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {ycRisk.label}
+                  </span>
+                ) : null}
+                {momentum.direction !== 'neutral' ? (
+                  <span
+                    title={momentum.tooltip}
+                    className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                      momentum.direction === 'rising_fast'
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                    }`}
+                  >
+                    {momentum.direction === 'rising_fast' ? (
+                      <TrendingUp className="h-2.5 w-2.5" />
+                    ) : (
+                      <TrendingDown className="h-2.5 w-2.5" />
+                    )}
+                    {momentum.label}
+                  </span>
+                ) : null}
+                {dcStandout ? (
+                  <span
+                    title={`DefCon standout (${defcon90.toFixed(1)}/90)`}
+                    className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:text-sky-300"
+                  >
+                    DefCon Watch
                   </span>
                 ) : null}
               </div>
@@ -287,7 +345,7 @@ export function PlayerDetailDrawer({
                       type="button"
                       disabled={ownedContext.isCaptain}
                       onClick={ownedContext.onSetCaptain}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:border-amber-400 disabled:opacity-45 cursor-pointer"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:border-amber-400 disabled:border-[var(--border-strong)]/60 disabled:bg-[var(--bg-subtle)] disabled:text-slate-600 dark:disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Crown className="h-3.5 w-3.5 text-amber-500" />
                       {ownedContext.isCaptain ? 'Captain' : 'Make Captain'}
@@ -394,6 +452,21 @@ export function PlayerDetailDrawer({
                 <Ban className="h-3.5 w-3.5" />
                 {isExcluded ? 'Excluded' : 'Exclude'}
               </button>
+              {onToggleCompare ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleCompare(element.id)}
+                  className={[
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold cursor-pointer transition-colors',
+                    isCompared
+                      ? 'border-indigo-500 bg-indigo-600 text-white'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-indigo-400',
+                  ].join(' ')}
+                >
+                  <Columns2 className="h-3.5 w-3.5" />
+                  {isCompared ? 'Comparing' : 'Compare'}
+                </button>
+              ) : null}
             </div>
 
             <div>
@@ -591,8 +664,16 @@ export function PlayerDetailDrawer({
                         <td className="px-1.5 py-1.5 text-right">{b.appearancePts.toFixed(1)}</td>
                         <td className="px-1.5 py-1.5 text-right">{b.attackPts.toFixed(1)}</td>
                         <td className="px-1.5 py-1.5 text-right">{b.cleanSheetPts.toFixed(1)}</td>
-                        <td className="px-1.5 py-1.5 text-right text-rose-600 dark:text-rose-400">
-                          {b.goalsConcededPenalty !== 0 ? b.goalsConcededPenalty.toFixed(1) : '0.0'}
+                        <td
+                          className={`px-1.5 py-1.5 text-right ${
+                            Math.abs(b.goalsConcededPenalty) >= 0.05
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {Math.abs(b.goalsConcededPenalty) >= 0.05
+                            ? b.goalsConcededPenalty.toFixed(1)
+                            : '0.0'}
                         </td>
                         {showSavesCol ? (
                           <td className="px-1.5 py-1.5 text-right">{b.savePts.toFixed(1)}</td>
@@ -600,8 +681,16 @@ export function PlayerDetailDrawer({
                         <td className="px-1.5 py-1.5 text-right">{b.defConPts.toFixed(1)}</td>
                         <td className="px-1.5 py-1.5 text-right">{b.bonusPts.toFixed(1)}</td>
                         {showCardsCol ? (
-                          <td className="px-1.5 py-1.5 text-right text-rose-600 dark:text-rose-400">
-                            {b.cardPenalty !== 0 ? b.cardPenalty.toFixed(1) : '0.0'}
+                          <td
+                            className={`px-1.5 py-1.5 text-right ${
+                              Math.abs(b.cardPenalty) >= 0.05
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {Math.abs(b.cardPenalty) >= 0.05
+                              ? b.cardPenalty.toFixed(1)
+                              : '0.0'}
                           </td>
                         ) : null}
                         <td className="px-2 py-1.5 text-right font-bold text-emerald-600 dark:text-emerald-400">

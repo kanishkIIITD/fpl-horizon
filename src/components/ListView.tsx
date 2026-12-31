@@ -86,7 +86,7 @@ export function ListView({
               ? ((Number.parseFloat(el.expected_goal_involvements) || 0) / el.minutes) * 90
               : 0;
         const defcon90 = el.defensive_contribution_per_90 ?? 0;
-        const netTr = el.transfers_in_event - el.transfers_out_event;
+        const netTr = (el.transfers_in_event ?? 0) - (el.transfers_out_event ?? 0);
         return {
           el,
           resolved,
@@ -157,6 +157,7 @@ export function ListView({
 
   return (
     <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      <div className="relative">
       <div className="overflow-x-auto">
         <table className="w-full min-w-[920px] border-collapse text-xs">
           <thead className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -361,6 +362,8 @@ export function ListView({
             })}
           </tbody>
         </table>
+      </div>
+      <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--bg-surface)] to-transparent md:hidden" />
       </div>
     </div>
   );

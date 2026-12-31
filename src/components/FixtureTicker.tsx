@@ -197,8 +197,12 @@ export function FixtureTicker({
           </label>
         </div>
 
-        <div className="flex items-center gap-1 text-[10px] font-semibold">
-          <span className="mr-1 text-[var(--text-muted)] font-normal">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+          <span className="inline-flex items-center gap-1 rounded bg-indigo-500/12 px-1.5 py-0.5 font-sans text-[9.5px] font-medium text-indigo-700 dark:text-indigo-300 mr-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+            Odds blended
+          </span>
+          <span className="mr-0.5 text-[var(--text-muted)] font-normal">
             {mode === 'xg_cs' ? 'Click club to filter Market ·' : 'Click club to filter · FDR:'}
           </span>
           {mode === 'xg_cs' ? (

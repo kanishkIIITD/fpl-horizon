@@ -805,7 +805,15 @@ export function OptimizerView({
 
       {/* Solver Result Cards */}
       {activeResult && activeResult.options.length > 0 ? (
-        <div className={`space-y-3 ${isStale ? 'opacity-70' : ''}`}>
+        <div
+          className={`space-y-3 transition-opacity ${
+            runningMode === selectedMode
+              ? 'opacity-55 pointer-events-none'
+              : isStale
+                ? 'opacity-70'
+                : ''
+          }`}
+        >
           <div className="flex items-center justify-between px-0.5 text-[11px] text-[var(--text-muted)]">
             <span>
               <strong className="text-[var(--text-primary)]">{activeResult.options.length}</strong>{' '}
@@ -1069,7 +1077,50 @@ export function OptimizerView({
                       })}
                     </div>
 
-                    <div>
+                    {showPitch && previewPlan ? (
+                      <div className="mt-2 space-y-2">
+                        {opt.gwPlans.length > 1 ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {opt.gwPlans.map((gp) => (
+                              <button
+                                key={gp.gw}
+                                type="button"
+                                onClick={() =>
+                                  setPreviewGwByOpt((prev) => ({
+                                    ...prev,
+                                    [opt.id]: gp.gw,
+                                  }))
+                                }
+                                className={[
+                                  'rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold cursor-pointer',
+                                  selectedPreviewGw === gp.gw
+                                    ? 'border-emerald-500 bg-emerald-600 text-white'
+                                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]',
+                                ].join(' ')}
+                              >
+                                GW{gp.gw}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        <SquadPreviewPitch
+                          gwPlan={previewPlan}
+                          newSigningIds={newSigningIds}
+                          elementsById={elementsById}
+                          teamsById={teamsById}
+                          fixtureIndex={fixtureIndex}
+                          playerXPts={playerXPts}
+                          templateSnapshot={templateSnapshot}
+                          onInspectPlayer={onInspectPlayer}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+                  <div>
+                    {!isPitchPrimary ? (
                       <button
                         type="button"
                         onClick={() =>
@@ -1078,7 +1129,7 @@ export function OptimizerView({
                             [opt.id]: !prev[opt.id],
                           }))
                         }
-                        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-emerald-500/50 hover:text-[var(--text-primary)] cursor-pointer"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-emerald-500/50 hover:text-[var(--text-primary)] cursor-pointer"
                       >
                         <LayoutGrid className="h-3 w-3 text-emerald-500" />
                         {showPitch ? 'Hide Squad Pitch' : 'Preview Squad Pitch'}
@@ -1088,50 +1139,9 @@ export function OptimizerView({
                           <ChevronDown className="h-3 w-3" />
                         )}
                       </button>
-
-                      {showPitch && previewPlan ? (
-                        <div className="mt-2 space-y-2">
-                          {opt.gwPlans.length > 1 ? (
-                            <div className="flex flex-wrap items-center gap-1">
-                              {opt.gwPlans.map((gp) => (
-                                <button
-                                  key={gp.gw}
-                                  type="button"
-                                  onClick={() =>
-                                    setPreviewGwByOpt((prev) => ({
-                                      ...prev,
-                                      [opt.id]: gp.gw,
-                                    }))
-                                  }
-                                  className={[
-                                    'rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold cursor-pointer',
-                                    selectedPreviewGw === gp.gw
-                                      ? 'border-emerald-500 bg-emerald-600 text-white'
-                                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]',
-                                  ].join(' ')}
-                                >
-                                  GW{gp.gw}
-                                </button>
-                              ))}
-                            </div>
-                          ) : null}
-                          <SquadPreviewPitch
-                            gwPlan={previewPlan}
-                            newSigningIds={newSigningIds}
-                            elementsById={elementsById}
-                            teamsById={teamsById}
-                            fixtureIndex={fixtureIndex}
-                            playerXPts={playerXPts}
-                            templateSnapshot={templateSnapshot}
-                            onInspectPlayer={onInspectPlayer}
-                          />
-                        </div>
-                      ) : null}
-                    </div>
+                    ) : null}
                   </div>
-                )}
-
-                <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={isStale}
@@ -1161,6 +1171,7 @@ export function OptimizerView({
                     <Check className="h-3.5 w-3.5" />
                     Apply to Current Plan
                   </button>
+                  </div>
                 </div>
               </div>
             );

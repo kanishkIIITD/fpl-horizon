@@ -102,9 +102,12 @@ export function ComparePlansModal({
   const effectiveAId = plans.some((p) => p.id === planAId)
     ? planAId
     : activePlanId ?? plans[0]?.id ?? '';
-  const effectiveBId = plans.some((p) => p.id === planBId)
-    ? planBId
-    : plans.find((p) => p.id !== effectiveAId)?.id ?? effectiveAId;
+  const effectiveBId =
+    plans.length >= 2 && (planBId === effectiveAId || !plans.some((p) => p.id === planBId))
+      ? plans.find((p) => p.id !== effectiveAId)?.id ?? effectiveAId
+      : plans.some((p) => p.id === planBId)
+        ? planBId
+        : effectiveAId;
 
   const planA = plans.find((p) => p.id === effectiveAId);
   const planB = plans.find((p) => p.id === effectiveBId);

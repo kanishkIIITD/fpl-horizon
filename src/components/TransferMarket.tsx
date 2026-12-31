@@ -4,9 +4,12 @@ import { useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Info,
   Search,
   Star,
+  TrendingDown,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -15,6 +18,11 @@ import {
   POSITION_SHORT,
 } from '@/engine/constants';
 import { getAverageDifficulty } from '@/engine/rules';
+import {
+  getTransferMomentum,
+  getYellowCardRisk,
+  isDefConStandout,
+} from '@/engine/signals';
 import { getFdrClasses, getStatusMeta } from '@/lib/fplVisuals';
 import { ClubCrestImg } from '@/components/FplAssets';
 import type {
@@ -51,6 +59,9 @@ interface TransferMarketProps {
   fixtureIndex: Map<number, Map<number, PlayerFixturePill[]>>;
   playerXPts: Map<number, Map<number, number>>;
   playerBreakdowns?: Map<number, Map<number, ProjectionBreakdown>>;
+  matchesPlayedByTeam?: Map<number, number>;
+  totalPlayers?: number;
+  compareIds?: number[];
   templateSnapshot: TemplateSnapshot | null;
   pendingTransferOutId: number | null;
   watchlistIds: number[];
@@ -58,6 +69,8 @@ interface TransferMarketProps {
   initialClubId?: number | 'all';
   onCancelTransferOut: () => void;
   onInspectPlayer: (id: number) => void;
+  onToggleCompare?: (id: number) => void;
+  onOpenCompare?: () => void;
   onTransferIn: (outPlayerId: number, inPlayerId: number) => void;
   onToggleWatchlist: (playerId: number) => void;
 }
@@ -72,6 +85,9 @@ export function TransferMarket({
   fixtureIndex,
   playerXPts,
   playerBreakdowns,
+  matchesPlayedByTeam,
+  totalPlayers,
+  compareIds = [],
   templateSnapshot,
   pendingTransferOutId,
   watchlistIds,
@@ -79,6 +95,8 @@ export function TransferMarket({
   initialClubId = 'all',
   onCancelTransferOut,
   onInspectPlayer,
+  onToggleCompare,
+  onOpenCompare,
   onTransferIn,
   onToggleWatchlist,
 }: TransferMarketProps) {
@@ -351,7 +369,7 @@ export function TransferMarket({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10px] text-[var(--text-secondary)]">
+        <div className="flex flex-wrap items-center justify-start gap-4 pt-0.5 text-[10px] text-[var(--text-secondary)]">
           <label className="inline-flex items-center gap-1 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -384,7 +402,7 @@ export function TransferMarket({
       </div>
 
       <div className="flex items-center justify-between px-0.5 text-[10px] text-[var(--text-muted)] tabular-nums">
-        <span>{filtered.length} players</span>
+        <span>{filtered.length} {filtered.length === 1 ? 'player' : 'players'}</span>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -423,8 +441,12 @@ export function TransferMarket({
             const isWatched = watchSet.has(el.id);
             const byGw = fixtureIndex.get(el.team);
             const eoPct = templateSnapshot?.players[el.id]?.effectiveOwnershipPct;
-            const netTr = el.transfers_in_event - el.transfers_out_event;
+            const netTr = (el.transfers_in_event ?? 0) - (el.transfers_out_event ?? 0);
             const defcon90 = el.defensive_contribution_per_90 ?? 0;
+            const ycRisk = getYellowCardRisk(el, matchesPlayedByTeam?.get(el.team) ?? 0);
+            const momentum = getTransferMomentum(el, totalPlayers);
+            const dcStandout = isDefConStandout(el);
+            const isCompared = compareIds.includes(el.id);
             const sp = [
               el.penalties_order === 1 ? 'P' : '',
               el.corners_and_indirect_freekicks_order === 1 ? 'C' : '',
@@ -497,6 +519,35 @@ export function TransferMarket({
                           {xgDeltaPct > 0 ? `+${xgDeltaPct}%` : `${xgDeltaPct}%`} xG
                         </span>
                       ) : null}
+                      {ycRisk.level ? (
+                        <span
+                          className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold leading-none ${
+                            ycRisk.level === 'ban_imminent'
+                              ? 'border-amber-500/55 bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                              : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                          }`}
+                          title={ycRisk.tooltip}
+                        >
+                          {ycRisk.label}
+                        </span>
+                      ) : null}
+                      {momentum.direction === 'rising_fast' ? (
+                        <span title={momentum.tooltip} className="inline-flex text-emerald-500">
+                          <TrendingUp className="h-3 w-3" />
+                        </span>
+                      ) : momentum.direction === 'falling_fast' ? (
+                        <span title={momentum.tooltip} className="inline-flex text-rose-500">
+                          <TrendingDown className="h-3 w-3" />
+                        </span>
+                      ) : null}
+                      {dcStandout ? (
+                        <span
+                          className="rounded border border-sky-500/40 bg-sky-500/12 px-1 py-0.5 text-[7.5px] font-bold text-sky-700 dark:text-sky-300 leading-none"
+                          title={`DefCon standout (${defcon90.toFixed(1)}/90)`}
+                        >
+                          DC
+                        </span>
+                      ) : null}
                       {status ? (
                         <span
                           className={`h-2 w-2 rounded-full shrink-0 ${status.dotClass}`}
@@ -536,6 +587,28 @@ export function TransferMarket({
                     >
                       <Info className="h-3 w-3" />
                     </button>
+
+                    {onToggleCompare ? (
+                      <button
+                        type="button"
+                        onClick={() => onToggleCompare(el.id)}
+                        title={
+                          isCompared
+                            ? 'Remove from comparison'
+                            : compareIds.length >= 3
+                              ? 'Max 3 players in comparison'
+                              : 'Add to side-by-side comparison'
+                        }
+                        disabled={!isCompared && compareIds.length >= 3}
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded border cursor-pointer transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                          isCompared
+                            ? 'border-indigo-500/60 bg-indigo-500/20 text-indigo-600 dark:text-indigo-300'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-indigo-400 hover:text-indigo-500'
+                        }`}
+                      >
+                        <Columns2 className="h-3 w-3" />
+                      </button>
+                    ) : null}
 
                     <button
                       type="button"
@@ -617,6 +690,28 @@ export function TransferMarket({
           })
         )}
       </div>
+
+      {onOpenCompare && compareIds.length > 0 ? (
+        <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/12 px-2.5 py-1.5 text-[11px] shrink-0">
+          <div className="min-w-0 truncate text-[var(--text-primary)]">
+            <strong className="font-semibold">Compare ({compareIds.length}/3):</strong>{' '}
+            <span className="text-[var(--text-secondary)]">
+              {compareIds.map((id) => elementsById.get(id)?.web_name ?? `#${id}`).join(', ')}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              disabled={compareIds.length < 2}
+              onClick={onOpenCompare}
+              className="inline-flex h-6 items-center gap-1 rounded bg-indigo-600 px-2 text-[10.5px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-45 cursor-pointer"
+            >
+              <Columns2 className="h-3 w-3" />
+              Compare
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -220,6 +220,14 @@ export function buildBaselineState(params: {
     0
   );
 
+  const priorRows = (history.current ?? [])
+    .filter((row) => row.event < currentGw)
+    .sort((a, b) => a.event - b.event);
+  const prevTotalPoints =
+    currentGw <= 1 || priorRows.length === 0
+      ? 0
+      : Number(priorRows[priorRows.length - 1].total_points ?? 0);
+
   return {
     entryId: entry.id,
     teamName: entry.name || 'My FPL Team',
@@ -241,6 +249,35 @@ export function buildBaselineState(params: {
     pricesByPlayerId,
     usedChips: history.chips ?? [],
     activeChipInCurrentGw: picksResponse.active_chip ?? null,
+    ...(entry.leagues?.classic
+      ? {
+          classicLeagues: entry.leagues.classic.map((lg) => ({
+            id: Number(lg.id),
+            name: String(lg.name ?? ''),
+            leagueType: String(lg.league_type ?? 'x'),
+            entryRank: Number(lg.entry_rank ?? 0),
+            entryLastRank: Number(lg.entry_last_rank ?? 0),
+            rankCount:
+              lg.rank_count === null || lg.rank_count === undefined
+                ? null
+                : Number(lg.rank_count),
+          })),
+        }
+      : {}),
+    liveSelfSnapshot: {
+      entryId: entry.id,
+      gw: currentGw,
+      picks: picksResponse.picks ?? [],
+      activeChip: picksResponse.active_chip ?? null,
+      eventTransfersCost: Number(
+        picksResponse.entry_history?.event_transfers_cost ?? 0
+      ),
+      prevTotalPoints,
+      chipsUsed: (history.chips ?? []).map((c) => ({
+        name: String(c.name),
+        event: Number(c.event),
+      })),
+    },
     fetchedAt,
   };
 }
