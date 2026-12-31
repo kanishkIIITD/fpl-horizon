@@ -216,6 +216,7 @@ export function OptimizerView({
     Partial<Record<OptimizerMode, CachedModeResult>>
   >({});
   const [constraintQuery, setConstraintQuery] = useState('');
+  const constraintInputRef = useRef<HTMLInputElement>(null);
   const [previewGwByOpt, setPreviewGwByOpt] = useState<Record<string, number>>({});
   const [expandedPitchOpt, setExpandedPitchOpt] = useState<Record<string, boolean>>({});
   const abortRef = useRef<AbortController | null>(null);
@@ -288,6 +289,7 @@ export function OptimizerView({
       .filter(
         (e) =>
           !e.removed &&
+          e.can_select &&
           (e.web_name.toLowerCase().includes(q) ||
             e.second_name.toLowerCase().includes(q))
       )
@@ -527,12 +529,27 @@ export function OptimizerView({
           </span>
           <div className="relative">
             <input
+              ref={constraintInputRef}
               type="text"
               value={constraintQuery}
               onChange={(e) => setConstraintQuery(e.target.value)}
               placeholder="Lock / exclude player…"
-              className="h-7 w-48 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-emerald-500 focus:outline-none"
+              aria-label="Search player to lock or exclude"
+              className="h-7 w-48 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pl-2.5 pr-8 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-emerald-500 focus:outline-none"
             />
+            {constraintQuery.length > 0 ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setConstraintQuery('');
+                  constraintInputRef.current?.focus();
+                }}
+                className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}
             {searchHits.length > 0 ? (
               <div className="absolute left-0 top-8 z-30 w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-2xl">
                 {searchHits.map((el) => (

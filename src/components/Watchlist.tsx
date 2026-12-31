@@ -8,6 +8,7 @@ import {
   POSITION_SHORT,
 } from '@/engine/constants';
 import { getFdrClasses, getStatusMeta } from '@/lib/fplVisuals';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type {
   FplElement,
   FplTeam,
@@ -166,12 +167,29 @@ export function Watchlist({
                   );
                 }
                 const p = pills[0];
+                if (pills.length > 1) {
+                  const dgwLabel = pills
+                    .map(
+                      (m) =>
+                        `${m.opponentShort} (${m.isHome ? 'H' : 'A'} · FDR ${m.difficulty})`
+                    )
+                    .join(' · ');
+                  return (
+                    <Tooltip key={g} content={`GW${g} DGW: ${dgwLabel}`}>
+                      <div
+                        className={`flex h-4 items-center justify-center rounded border text-[8px] font-bold leading-none cursor-help ${getFdrClasses(p.difficulty)}`}
+                      >
+                        DGW
+                      </div>
+                    </Tooltip>
+                  );
+                }
                 return (
                   <div
                     key={g}
                     className={`flex h-4 items-center justify-center rounded border text-[8px] font-bold leading-none ${getFdrClasses(p.difficulty)}`}
                   >
-                    {pills.length > 1 ? `DGW` : `${p.opponentShort}(${p.isHome ? 'H' : 'A'})`}
+                    {`${p.opponentShort}(${p.isHome ? 'H' : 'A'})`}
                   </div>
                 );
               })}

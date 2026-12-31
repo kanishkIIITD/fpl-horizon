@@ -1,6 +1,20 @@
 'use client';
 
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useSyncExternalStore } from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  Line,
+  ReferenceDot,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -14,6 +28,7 @@ import {
 } from 'lucide-react';
 import { CHIP_LABELS } from '@/engine/constants';
 import { buildSeasonReview, type ReviewGwRow } from '@/engine/seasonReview';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type {
   BaselineState,
   FplElement,
@@ -31,6 +46,7 @@ interface SeasonReviewViewProps {
   fixtures: FplFixture[];
   elementsById: Map<number, FplElement>;
   onInspectPlayer: (id: number) => void;
+  onFocusImport?: () => void;
 }
 
 interface ReviewCacheShape {
@@ -91,365 +107,289 @@ function formatSigned(val: number, decimals = 0): string {
   return val > 0 ? `+${fixed}` : fixed;
 }
 
-function RankCurveSvg({ rows }: { rows: ReviewGwRow[] }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+const emptySubscribe = () => () => {};
+
+function useIsClient(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
+
+function RankTooltipCard({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload?: ReviewGwRow }>;
+}) {
+  const row = payload?.[0]?.payload;
+  if (!active || !row) return null;
+  return (
+    <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] shadow-lg">
+      <div className="flex items-center gap-2 font-mono font-bold text-[var(--text-primary)]">
+        <span>GW {row.gw}</span>
+        {row.chipUsed ? (
+          <span className="rounded bg-indigo-500/20 px-1 py-0.5 text-[9px] text-indigo-600 dark:text-indigo-300">
+            {CHIP_LABELS[row.chipUsed].short}
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
+        Rank: <strong className="text-[var(--text-primary)]">{row.overallRank?.toLocaleString() ?? '—'}</strong> · Net: <strong className="text-[var(--text-primary)]">{row.netPoints}</strong>
+      </div>
+    </div>
+  );
+}
+
+function PointsTooltipCard({
+  active,
+  payload,
+  showXPtsLine,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload?: ReviewGwRow }>;
+  showXPtsLine: boolean;
+}) {
+  const row = payload?.[0]?.payload;
+  if (!active || !row) return null;
+  return (
+    <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] shadow-lg">
+      <div className="flex items-center gap-2 font-mono font-bold text-[var(--text-primary)]">
+        <span>GW {row.gw}</span>
+        {row.chipUsed ? (
+          <span className="rounded bg-indigo-500/20 px-1 py-0.5 text-[9px] text-indigo-600 dark:text-indigo-300">
+            {CHIP_LABELS[row.chipUsed].short}
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
+        Net: <strong className="text-[var(--text-primary)]">{row.netPoints}</strong> · Avg: {row.overallAvg}
+        {showXPtsLine ? (
+          <>
+            {' '}· xPts: <strong className="text-amber-500">{row.expectedPts.toFixed(1)}</strong>{' '}
+            ({formatSigned(row.luckDelta, 1)})
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function RankCurveChart({ rows }: { rows: ReviewGwRow[] }) {
+  const isClient = useIsClient();
   const rankRows = rows.filter((r) => r.overallRank !== null && r.overallRank > 0);
   if (rankRows.length === 0) {
     return (
-      <div className="flex h-52 items-center justify-center text-xs text-[var(--text-muted)]">
+      <div className="flex h-64 items-center justify-center text-xs text-[var(--text-muted)]">
         No rank history available yet.
       </div>
     );
   }
 
-  const W = 760;
-  const H = 240;
-  const padL = 56;
-  const padR = 24;
-  const padT = 26;
-  const padB = 34;
-  const innerW = W - padL - padR;
-  const innerH = H - padT - padB;
-
   const ranks = rankRows.map((r) => r.overallRank as number);
   const minR = Math.min(...ranks);
   const maxR = Math.max(...ranks);
   const span = Math.max(1, maxR - minR);
-  // Add small padding so dots never clip border
-  const yMin = Math.max(1, minR - span * 0.08);
-  const yMax = maxR + span * 0.08;
-
-  const xOf = (i: number) =>
-    rankRows.length === 1 ? padL + innerW / 2 : padL + (i / (rankRows.length - 1)) * innerW;
-  // Inverted Y-axis: lower rank (better) sits higher up
-  const yOf = (rank: number) => padT + ((rank - yMin) / Math.max(1, yMax - yMin)) * innerH;
-
-  const linePath = rankRows
-    .map((r, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i).toFixed(1)} ${yOf(r.overallRank as number).toFixed(1)}`)
-    .join(' ');
-  const areaPath = `${linePath} L ${xOf(rankRows.length - 1).toFixed(1)} ${(padT + innerH).toFixed(1)} L ${xOf(0).toFixed(1)} ${(padT + innerH).toFixed(1)} Z`;
-
-  const yTicks = [yMin, (yMin + yMax) / 2, yMax];
-  const hovered = hoverIdx !== null ? rankRows[hoverIdx] : null;
+  const domainMin = Math.max(1, Math.floor(minR - span * 0.1));
+  const domainMax = Math.ceil(maxR + span * 0.1);
 
   return (
-    <div className="relative w-full">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
-        role="img"
-        aria-label="Overall Rank Curve across Gameweeks"
-      >
-        <defs>
-          <linearGradient id="rankAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#10b981" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#10b981" stopOpacity="0.02" />
-          </linearGradient>
-        </defs>
-
-        {yTicks.map((val, idx) => {
-          const y = yOf(val);
-          return (
-            <g key={idx}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={W - padR}
-                y2={y}
-                className="stroke-[var(--border-hairline)]"
-                strokeDasharray="3 3"
-              />
-              <text
-                x={padL - 8}
-                y={y + 4}
-                textAnchor="end"
-                className="fill-[var(--text-muted)] font-mono text-[11px]"
-              >
-                {formatRank(Math.round(val))}
-              </text>
-            </g>
-          );
-        })}
-
-        <path d={areaPath} fill="url(#rankAreaGrad)" />
-        <path
-          d={linePath}
-          fill="none"
-          stroke="#10b981"
-          strokeWidth={2.2}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-
-        {rankRows.map((r, i) => {
-          const x = xOf(i);
-          const y = yOf(r.overallRank as number);
-          const color =
-            r.rankArrow === 'up'
-              ? '#10b981'
-              : r.rankArrow === 'down'
-                ? '#f43f5e'
-                : '#94a3b8';
-          const isHovered = hoverIdx === i;
-          return (
-            <g
-              key={r.gw}
-              className="cursor-pointer"
-              onMouseEnter={() => setHoverIdx(i)}
-              onMouseLeave={() => setHoverIdx(null)}
-            >
-              {/* Wider invisible hit target */}
-              <rect
-                x={x - Math.max(10, innerW / Math.max(2, rankRows.length) / 2)}
-                y={padT}
-                width={Math.max(20, innerW / Math.max(1, rankRows.length))}
-                height={innerH + padB}
-                fill="transparent"
-              />
-              {r.chipUsed ? (
-                <g transform={`translate(${x}, ${Math.max(12, y - 16)})`}>
-                  <rect
-                    x={-11}
-                    y={-8}
-                    width={22}
-                    height={13}
-                    rx={3}
-                    className="fill-indigo-600"
+    <div className="h-64 w-full min-w-0" role="img" aria-label="Overall Rank Curve across Gameweeks">
+      {isClient ? (
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={240}>
+          <AreaChart data={rankRows} margin={{ top: 24, right: 16, left: 4, bottom: 8 }}>
+            <defs>
+              <linearGradient id="fhRankAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#10b981" stopOpacity={0.28} />
+                <stop offset="100%" stopColor="#10b981" stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hairline)" vertical={false} />
+            <XAxis
+              dataKey="gw"
+              tick={{ fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-jetbrains-mono), monospace' }}
+              axisLine={{ stroke: 'var(--border-hairline)' }}
+              tickLine={false}
+            />
+            <YAxis
+              reversed
+              domain={[domainMin, domainMax]}
+              tickFormatter={(v) => formatRank(Number(v))}
+              width={52}
+              tick={{ fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-jetbrains-mono), monospace' }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <RechartsTooltip
+              content={<RankTooltipCard />}
+              cursor={{ stroke: 'var(--border-strong)', strokeDasharray: '3 3' }}
+            />
+            <Area
+              type="monotone"
+              dataKey="overallRank"
+              stroke="#10b981"
+              strokeWidth={2.2}
+              fill="url(#fhRankAreaGrad)"
+              isAnimationActive={false}
+              dot={(props) => {
+                const { cx, cy, payload } = props as {
+                  cx?: number;
+                  cy?: number;
+                  payload?: ReviewGwRow;
+                };
+                if (cx === undefined || cy === undefined || !payload) {
+                  return <g key="empty" />;
+                }
+                const fill =
+                  payload.rankArrow === 'up'
+                    ? '#10b981'
+                    : payload.rankArrow === 'down'
+                      ? '#f43f5e'
+                      : '#94a3b8';
+                return (
+                  <circle
+                    key={`rank-dot-${payload.gw}`}
+                    cx={cx}
+                    cy={cy}
+                    r={3.8}
+                    fill={fill}
+                    stroke="var(--bg-surface)"
+                    strokeWidth={1.5}
                   />
-                  <text
-                    x={0}
-                    y={1.5}
-                    textAnchor="middle"
-                    className="fill-white font-mono text-[8px] font-bold"
-                  >
-                    {CHIP_LABELS[r.chipUsed].short}
-                  </text>
-                </g>
-              ) : null}
-              <circle
-                cx={x}
-                cy={y}
-                r={isHovered ? 5.5 : 3.6}
-                fill={color}
-                className="stroke-[var(--bg-surface)]"
-                strokeWidth={1.5}
-              />
-              <text
-                x={x}
-                y={H - 11}
-                textAnchor="middle"
-                className="fill-[var(--text-muted)] font-mono text-[10.5px]"
-              >
-                {r.gw}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-
-      {hovered && hoverIdx !== null ? (
-        <div
-          className={`pointer-events-none absolute top-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-sm ${
-            hoverIdx >= Math.floor(rankRows.length / 2) ? 'left-14' : 'right-3'
-          }`}
-        >
-          <div className="flex items-center gap-2 font-mono font-bold text-[var(--text-primary)]">
-            <span>GW {hovered.gw}</span>
-            {hovered.chipUsed ? (
-              <span className="rounded bg-indigo-500/20 px-1 py-0.5 text-[9px] text-indigo-600 dark:text-indigo-300">
-                {CHIP_LABELS[hovered.chipUsed].short}
-              </span>
-            ) : null}
-          </div>
-          <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
-            Rank: <strong className="text-[var(--text-primary)]">{hovered.overallRank?.toLocaleString()}</strong> · Net: <strong className="text-[var(--text-primary)]">{hovered.netPoints}</strong>
-          </div>
-        </div>
-      ) : null}
+                );
+              }}
+              activeDot={{ r: 5.5, stroke: 'var(--bg-surface)', strokeWidth: 2, fill: '#10b981' }}
+            />
+            {rankRows
+              .filter((r) => Boolean(r.chipUsed) && r.overallRank !== null)
+              .map((r) => (
+                <ReferenceDot
+                  key={`chip-${r.gw}`}
+                  x={r.gw}
+                  y={r.overallRank as number}
+                  r={0}
+                  label={{
+                    value: r.chipUsed ? CHIP_LABELS[r.chipUsed].short : '',
+                    position: 'top',
+                    offset: 10,
+                    fill: '#818cf8',
+                    fontSize: 9,
+                    fontWeight: 800,
+                    fontFamily: 'var(--font-jetbrains-mono), monospace',
+                  }}
+                />
+              ))}
+          </AreaChart>
+        </ResponsiveContainer>
+      ) : (
+        <div className="h-full w-full animate-pulse rounded-lg bg-[var(--bg-subtle)]/60" />
+      )}
     </div>
   );
 }
 
-function PointsBarSvg({
+function PointsBarChart({
   rows,
   showXPtsLine,
 }: {
   rows: ReviewGwRow[];
   showXPtsLine: boolean;
 }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const isClient = useIsClient();
   if (rows.length === 0) return null;
-
-  const W = 760;
-  const H = 240;
-  const padL = 44;
-  const padR = 20;
-  const padT = 22;
-  const padB = 34;
-  const innerW = W - padL - padR;
-  const innerH = H - padT - padB;
 
   const maxVal = Math.max(
     60,
     ...rows.map((r) => Math.max(r.netPoints, r.overallAvg, showXPtsLine ? r.expectedPts : 0))
   );
-  // Add ~15% ceiling headroom so tall bars and chip badges never crowd the top line
   const yMax = Math.ceil((maxVal * 1.15) / 10) * 10;
 
-  const slotW = innerW / rows.length;
-  const barW = Math.min(28, Math.max(8, slotW * 0.56));
-  const xCenter = (i: number) => padL + slotW * i + slotW / 2;
-  const yOf = (v: number) => padT + (1 - Math.max(0, v) / Math.max(1, yMax)) * innerH;
-
-  const avgPath = rows
-    .map((r, i) => `${i === 0 ? 'M' : 'L'} ${xCenter(i).toFixed(1)} ${yOf(r.overallAvg).toFixed(1)}`)
-    .join(' ');
-  const xpPath = rows
-    .map((r, i) => `${i === 0 ? 'M' : 'L'} ${xCenter(i).toFixed(1)} ${yOf(r.expectedPts).toFixed(1)}`)
-    .join(' ');
-
-  const yTicks = [0, Math.round(yMax / 2), yMax];
-  const hovered = hoverIdx !== null ? rows[hoverIdx] : null;
-
   return (
-    <div className="relative w-full">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
-        role="img"
-        aria-label="Gameweek Net Points compared with Overall Average and Expected Points"
-      >
-        {yTicks.map((val, idx) => {
-          const y = yOf(val);
-          return (
-            <g key={idx}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={W - padR}
-                y2={y}
-                className="stroke-[var(--border-hairline)]"
-                strokeDasharray="3 3"
-              />
-              <text
-                x={padL - 8}
-                y={y + 4}
-                textAnchor="end"
-                className="fill-[var(--text-muted)] font-mono text-[11px]"
-              >
-                {val}
-              </text>
-            </g>
-          );
-        })}
-
-        {rows.map((r, i) => {
-          const cx = xCenter(i);
-          const y = yOf(r.netPoints);
-          const h = Math.max(2, padT + innerH - y);
-          const beatAvg = r.netPoints >= r.overallAvg;
-          const isHovered = hoverIdx === i;
-          return (
-            <g
-              key={r.gw}
-              className="cursor-pointer"
-              onMouseEnter={() => setHoverIdx(i)}
-              onMouseLeave={() => setHoverIdx(null)}
+    <div
+      className="h-64 w-full min-w-0"
+      role="img"
+      aria-label="Gameweek Net Points compared with Overall Average and Expected Points"
+    >
+      {isClient ? (
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={240}>
+          <ComposedChart data={rows} margin={{ top: 24, right: 16, left: -6, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hairline)" vertical={false} />
+            <XAxis
+              dataKey="gw"
+              tick={{ fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-jetbrains-mono), monospace' }}
+              axisLine={{ stroke: 'var(--border-hairline)' }}
+              tickLine={false}
+            />
+            <YAxis
+              domain={[0, yMax]}
+              width={44}
+              tick={{ fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-jetbrains-mono), monospace' }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <RechartsTooltip
+              content={<PointsTooltipCard showXPtsLine={showXPtsLine} />}
+              cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }}
+            />
+            <Bar
+              dataKey="netPoints"
+              radius={[3, 3, 0, 0]}
+              maxBarSize={30}
+              isAnimationActive={false}
             >
-              <rect
-                x={cx - slotW / 2}
-                y={padT}
-                width={slotW}
-                height={innerH + padB}
-                fill="transparent"
-              />
-              <rect
-                x={cx - barW / 2}
-                y={y}
-                width={barW}
-                height={h}
-                rx={3}
-                className={
-                  beatAvg
-                    ? isHovered
-                      ? 'fill-emerald-400'
-                      : 'fill-emerald-500/80'
-                    : isHovered
-                      ? 'fill-rose-400'
-                      : 'fill-rose-500/70'
-                }
-              />
-              {r.chipUsed ? (
-                <g transform={`translate(${cx}, ${Math.max(12, y - 10)})`}>
-                  <rect
-                    x={-11}
-                    y={-8}
-                    width={22}
-                    height={13}
-                    rx={3}
-                    className="fill-indigo-600"
-                  />
-                  <text
-                    x={0}
-                    y={1.5}
-                    textAnchor="middle"
-                    className="fill-white font-mono text-[8px] font-bold"
-                  >
-                    {CHIP_LABELS[r.chipUsed].short}
-                  </text>
-                </g>
-              ) : null}
-              <text
-                x={cx}
-                y={H - 11}
-                textAnchor="middle"
-                className="fill-[var(--text-muted)] font-mono text-[10.5px]"
-              >
-                {r.gw}
-              </text>
-            </g>
-          );
-        })}
-
-        <path
-          d={avgPath}
-          fill="none"
-          stroke="#94a3b8"
-          strokeWidth={1.8}
-          strokeLinejoin="round"
-        />
-        {showXPtsLine ? (
-          <path
-            d={xpPath}
-            fill="none"
-            stroke="#f59e0b"
-            strokeWidth={2}
-            strokeDasharray="5 3"
-            strokeLinejoin="round"
-          />
-        ) : null}
-      </svg>
-
-      {hovered && hoverIdx !== null ? (
-        <div
-          className={`pointer-events-none absolute top-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-sm ${
-            hoverIdx >= Math.floor(rows.length / 2) ? 'left-12' : 'right-3'
-          }`}
-        >
-          <div className="font-mono font-bold text-[var(--text-primary)]">
-            GW {hovered.gw}
-          </div>
-          <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
-            Net: <strong className="text-[var(--text-primary)]">{hovered.netPoints}</strong> · Avg: {hovered.overallAvg}
+              {rows.map((r) => (
+                <Cell
+                  key={`bar-${r.gw}`}
+                  fill={r.netPoints >= r.overallAvg ? '#10b981' : '#f43f5e'}
+                  fillOpacity={0.82}
+                />
+              ))}
+            </Bar>
+            <Line
+              type="monotone"
+              dataKey="overallAvg"
+              stroke="#94a3b8"
+              strokeWidth={1.8}
+              dot={false}
+              isAnimationActive={false}
+            />
             {showXPtsLine ? (
-              <>
-                {' '}· xPts: <strong className="text-amber-500">{hovered.expectedPts.toFixed(1)}</strong>{' '}
-                ({formatSigned(hovered.luckDelta, 1)})
-              </>
+              <Line
+                type="monotone"
+                dataKey="expectedPts"
+                stroke="#f59e0b"
+                strokeWidth={2}
+                strokeDasharray="5 3"
+                dot={false}
+                isAnimationActive={false}
+              />
             ) : null}
-          </div>
-        </div>
-      ) : null}
+            {rows
+              .filter((r) => Boolean(r.chipUsed))
+              .map((r) => (
+                <ReferenceDot
+                  key={`pt-chip-${r.gw}`}
+                  x={r.gw}
+                  y={Math.max(0, r.netPoints)}
+                  r={0}
+                  label={{
+                    value: r.chipUsed ? CHIP_LABELS[r.chipUsed].short : '',
+                    position: 'top',
+                    offset: 6,
+                    fill: '#818cf8',
+                    fontSize: 9,
+                    fontWeight: 800,
+                    fontFamily: 'var(--font-jetbrains-mono), monospace',
+                  }}
+                />
+              ))}
+          </ComposedChart>
+        </ResponsiveContainer>
+      ) : (
+        <div className="h-full w-full animate-pulse rounded-lg bg-[var(--bg-subtle)]/60" />
+      )}
     </div>
   );
 }
@@ -460,6 +400,7 @@ export function SeasonReviewView({
   fixtures,
   elementsById,
   onInspectPlayer,
+  onFocusImport,
 }: SeasonReviewViewProps) {
   const [cacheState, setCacheState] = useState<ReviewCacheShape>({ bundles: {} });
   const [loading, setLoading] = useState(!baseline.isDemo);
@@ -686,10 +627,19 @@ export function SeasonReviewView({
         <h3 className="text-sm font-bold text-[var(--text-primary)]">
           Import your live FPL Team ID to unlock Season Review
         </h3>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+        <p className="mx-auto mt-1 max-w-md text-xs text-[var(--text-secondary)]">
           Inspect your overall rank trajectory, captaincy efficiency, transfer ROI,
           hit payback, bench regrets, and Lucky vs. Unlucky realized xPts.
         </p>
+        {onFocusImport ? (
+          <button
+            type="button"
+            onClick={onFocusImport}
+            className="mt-4 inline-flex h-8 items-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+          >
+            Import Team ID
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -703,6 +653,7 @@ export function SeasonReviewView({
   }
 
   const s = review.summary;
+  const loadedTargetCount = targetGws.filter((g) => Boolean(cacheState.bundles[g])).length;
 
   return (
     <div className="space-y-3">
@@ -713,7 +664,7 @@ export function SeasonReviewView({
             Season &amp; GW Review
           </h2>
           <p className="text-[11px] text-[var(--text-muted)]">
-            {s.gwsLoaded} / {targetGws.length} finished Gameweeks audited · cached locally per Team ID
+            {loadedTargetCount} / {targetGws.length} finished Gameweeks audited · cached locally per Team ID
           </p>
         </div>
 
@@ -838,29 +789,28 @@ export function SeasonReviewView({
           </div>
         </div>
 
-        <div
-          className="surface-card col-span-2 lg:col-span-1 rounded-xl p-3"
-          title="Compares actual points against realized underlying expected points using match xG, xA, xCS (exp(-xGC)), and exact Poisson xGC penalty. Saves, DefCon, bonus, cards, and penalties use actual values."
-        >
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Luck Delta (vs xPts)
+        <Tooltip content="Compares actual points against realized underlying expected points using match xG, xA, xCS (exp(-xGC)), and exact Poisson xGC penalty. Saves, DefCon, bonus, cards, and penalties use actual values.">
+          <div className="surface-card col-span-2 lg:col-span-1 rounded-xl p-3 cursor-help">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Luck Delta (vs xPts)
+            </div>
+            <div
+              className={`mt-1 flex items-baseline gap-1.5 font-mono text-xl font-extrabold tabular-nums ${
+                s.seasonLuckDelta >= 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-500'
+              }`}
+            >
+              <span>{formatSigned(s.seasonLuckDelta, 1)}</span>
+              <span className="font-sans text-[10px] font-semibold uppercase">
+                {s.seasonLuckDelta >= 2 ? 'Hot' : s.seasonLuckDelta <= -2 ? 'Unlucky' : 'Fair'}
+              </span>
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+              {s.totalActualPts.toFixed(0)} act vs {s.totalExpectedPts.toFixed(1)} xP
+            </div>
           </div>
-          <div
-            className={`mt-1 flex items-baseline gap-1.5 font-mono text-xl font-extrabold tabular-nums ${
-              s.seasonLuckDelta >= 0
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-500'
-            }`}
-          >
-            <span>{formatSigned(s.seasonLuckDelta, 1)}</span>
-            <span className="font-sans text-[10px] font-semibold uppercase">
-              {s.seasonLuckDelta >= 2 ? 'Hot' : s.seasonLuckDelta <= -2 ? 'Unlucky' : 'Fair'}
-            </span>
-          </div>
-          <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-            {s.totalActualPts.toFixed(0)} act vs {s.totalExpectedPts.toFixed(1)} xP
-          </div>
-        </div>
+        </Tooltip>
       </div>
 
       {/* Toggleable Season SVG Chart */}
@@ -934,10 +884,12 @@ export function SeasonReviewView({
           </div>
         </div>
 
-        {chartMode === 'rank' ? (
-          <RankCurveSvg rows={review.rows} />
+        {loading && s.gwsLoaded === 0 ? (
+          <div className="h-64 w-full animate-pulse rounded-lg bg-[var(--bg-subtle)]/60" />
+        ) : chartMode === 'rank' ? (
+          <RankCurveChart rows={review.rows} />
         ) : (
-          <PointsBarSvg rows={review.rows} showXPtsLine={showXPtsLine} />
+          <PointsBarChart rows={review.rows} showXPtsLine={showXPtsLine} />
         )}
       </div>
 
@@ -1008,7 +960,15 @@ export function SeasonReviewView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
-              {sortedRows.map((row) => {
+              {loading && sortedRows.length === 0
+                ? Array.from({ length: 6 }, (_, i) => (
+                    <tr key={`sk-${i}`}>
+                      <td colSpan={8} className="px-3 py-2.5">
+                        <div className="h-4 w-full animate-pulse rounded bg-[var(--bg-subtle)]" />
+                      </td>
+                    </tr>
+                  ))
+                : sortedRows.map((row) => {
                 const capEl = elementsById.get(row.captainId);
                 const bestEl = elementsById.get(row.optimalCaptainId);
                 return (

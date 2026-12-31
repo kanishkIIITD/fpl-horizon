@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,8 +23,15 @@ import {
   getYellowCardRisk,
   isDefConStandout,
 } from '@/engine/signals';
-import { getFdrClasses, getStatusMeta } from '@/lib/fplVisuals';
+import {
+  comparePer90Desc,
+  formatNetTransfers,
+  getFdrClasses,
+  getStatusMeta,
+  isPer90Qualified,
+} from '@/lib/fplVisuals';
 import { ClubCrestImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type {
   FplElement,
   FplTeam,
@@ -101,6 +108,7 @@ export function TransferMarket({
   onToggleWatchlist,
 }: TransferMarketProps) {
   const [query, setQuery] = useState(initialQuery);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [posOverride, setPosOverride] = useState<{
     token: number | null;
     value: PositionId | 'all';
@@ -217,9 +225,11 @@ export function TransferMarket({
             (Number.parseFloat(a.el.form) || 0)
           );
         case 'defcon90':
-          return (
-            (b.el.defensive_contribution_per_90 ?? 0) -
-            (a.el.defensive_contribution_per_90 ?? 0)
+          return comparePer90Desc(
+            a.el,
+            b.el,
+            a.el.defensive_contribution_per_90 ?? 0,
+            b.el.defensive_contribution_per_90 ?? 0
           );
         case 'price_desc':
           return b.price - a.price || b.el.total_points - a.el.total_points;
@@ -263,6 +273,22 @@ export function TransferMarket({
     avgFdrByTeam,
   ]);
 
+  const hasActiveFilters =
+    query.trim().length > 0 ||
+    positionFilter !== 'all' ||
+    clubFilter !== 'all' ||
+    affordableOnly ||
+    onlyAvailable;
+
+  const resetAllFilters = () => {
+    setQuery('');
+    setPosOverride({ token: pendingTransferOutId, value: 'all' });
+    setClubFilter('all');
+    setAffordableOverride({ token: pendingTransferOutId, value: false });
+    setOnlyAvailable(false);
+    setPage(0);
+  };
+
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
   const pageItems = filtered.slice(
@@ -297,6 +323,7 @@ export function TransferMarket({
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
+            ref={searchInputRef}
             type="text"
             value={query}
             onChange={(e) => {
@@ -305,8 +332,22 @@ export function TransferMarket({
             }}
             placeholder="Search player or club..."
             aria-label="Search transfer market"
-            className="h-7 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-7 pr-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-emerald-500 focus:outline-none"
+            className="h-7 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-7 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-emerald-500 focus:outline-none"
           />
+          {query.length > 0 ? (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery('');
+                setPage(0);
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-1">
@@ -399,6 +440,83 @@ export function TransferMarket({
             Available only
           </label>
         </div>
+
+        {hasActiveFilters ? (
+          <div className="flex flex-wrap items-center gap-1 border-t border-[var(--border-hairline)] pt-1.5">
+            {query.trim().length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setPage(0);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <span className="max-w-[100px] truncate">&ldquo;{query.trim()}&rdquo;</span>
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ) : null}
+            {positionFilter !== 'all' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPosOverride({ token: pendingTransferOutId, value: 'all' });
+                  setPage(0);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Pos: {POSITION_SHORT[positionFilter]}
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ) : null}
+            {clubFilter !== 'all' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setClubFilter('all');
+                  setPage(0);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+              >
+                Club: {teamsById.get(clubFilter)?.short_name ?? `#${clubFilter}`}
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ) : null}
+            {affordableOnly ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAffordableOverride({ token: pendingTransferOutId, value: false });
+                  setPage(0);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Affordable
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ) : null}
+            {onlyAvailable ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlyAvailable(false);
+                  setPage(0);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Available
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="ml-auto text-[9.5px] font-semibold text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Reset filters
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div className="flex items-center justify-between px-0.5 text-[10px] text-[var(--text-muted)] tabular-nums">
@@ -431,7 +549,20 @@ export function TransferMarket({
       <div className="flex-1 space-y-1.5 overflow-y-auto pr-0.5">
         {pageItems.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[var(--border-hairline)] p-6 text-center text-xs text-[var(--text-muted)]">
-            No players match the current filters.
+            {hasActiveFilters ? (
+              <>
+                No matches under current filters —{' '}
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="font-semibold text-emerald-600 underline underline-offset-2 hover:text-emerald-500 dark:text-emerald-400 cursor-pointer"
+                >
+                  Clear filters
+                </button>
+              </>
+            ) : (
+              'No players match the current filters.'
+            )}
           </div>
         ) : (
           pageItems.map(({ el, price, xPtsGw, xPts5 }) => {
@@ -442,6 +573,12 @@ export function TransferMarket({
             const byGw = fixtureIndex.get(el.team);
             const eoPct = templateSnapshot?.players[el.id]?.effectiveOwnershipPct;
             const netTr = (el.transfers_in_event ?? 0) - (el.transfers_out_event ?? 0);
+            const netTrFmt = formatNetTransfers(netTr);
+            const isDimmed =
+              el.status === 'i' ||
+              el.status === 's' ||
+              el.status === 'u' ||
+              el.status === 'n';
             const defcon90 = el.defensive_contribution_per_90 ?? 0;
             const ycRisk = getYellowCardRisk(el, matchesPlayedByTeam?.get(el.team) ?? 0);
             const momentum = getTransferMomentum(el, totalPlayers);
@@ -475,7 +612,9 @@ export function TransferMarket({
             return (
               <div
                 key={el.id}
-                className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 transition-colors hover:border-zinc-400 dark:hover:border-zinc-600"
+                className={`rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 transition-colors hover:border-zinc-400 dark:hover:border-zinc-600 ${
+                  isDimmed ? 'opacity-75' : ''
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -500,59 +639,62 @@ export function TransferMarket({
                         </span>
                       ) : null}
                       {br?.promotedPenaltyTaker ? (
-                        <span
-                          className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8px] font-bold text-amber-700 dark:text-amber-300 leading-none"
-                          title={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}
-                        >
-                          PEN↑
-                        </span>
+                        <Tooltip content={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}>
+                          <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8px] font-bold text-amber-700 dark:text-amber-300 leading-none">
+                            PEN↑
+                          </span>
+                        </Tooltip>
                       ) : null}
                       {xgDeltaPct !== null ? (
-                        <span
-                          className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold tabular-nums leading-none ${
-                            xgDeltaPct > 0
-                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                          }`}
-                          title={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}
-                        >
-                          {xgDeltaPct > 0 ? `+${xgDeltaPct}%` : `${xgDeltaPct}%`} xG
-                        </span>
+                        <Tooltip content={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}>
+                          <span
+                            className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold tabular-nums leading-none ${
+                              xgDeltaPct > 0
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {xgDeltaPct > 0 ? `+${xgDeltaPct}%` : `${xgDeltaPct}%`} xG
+                          </span>
+                        </Tooltip>
                       ) : null}
                       {ycRisk.level ? (
-                        <span
-                          className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold leading-none ${
-                            ycRisk.level === 'ban_imminent'
-                              ? 'border-amber-500/55 bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                              : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                          }`}
-                          title={ycRisk.tooltip}
-                        >
-                          {ycRisk.label}
-                        </span>
+                        <Tooltip content={ycRisk.tooltip}>
+                          <span
+                            className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold leading-none ${
+                              ycRisk.level === 'ban_imminent'
+                                ? 'border-amber-500/55 bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {ycRisk.label}
+                          </span>
+                        </Tooltip>
                       ) : null}
                       {momentum.direction === 'rising_fast' ? (
-                        <span title={momentum.tooltip} className="inline-flex text-emerald-500">
-                          <TrendingUp className="h-3 w-3" />
-                        </span>
+                        <Tooltip content={momentum.tooltip}>
+                          <span className="inline-flex text-emerald-500">
+                            <TrendingUp className="h-3 w-3" />
+                          </span>
+                        </Tooltip>
                       ) : momentum.direction === 'falling_fast' ? (
-                        <span title={momentum.tooltip} className="inline-flex text-rose-500">
-                          <TrendingDown className="h-3 w-3" />
-                        </span>
+                        <Tooltip content={momentum.tooltip}>
+                          <span className="inline-flex text-rose-500">
+                            <TrendingDown className="h-3 w-3" />
+                          </span>
+                        </Tooltip>
                       ) : null}
                       {dcStandout ? (
-                        <span
-                          className="rounded border border-sky-500/40 bg-sky-500/12 px-1 py-0.5 text-[7.5px] font-bold text-sky-700 dark:text-sky-300 leading-none"
-                          title={`DefCon standout (${defcon90.toFixed(1)}/90)`}
-                        >
-                          DC
-                        </span>
+                        <Tooltip content={`DefCon standout (${defcon90.toFixed(1)}/90)`}>
+                          <span className="rounded border border-sky-500/40 bg-sky-500/12 px-1 py-0.5 text-[7.5px] font-bold text-sky-700 dark:text-sky-300 leading-none">
+                            DC
+                          </span>
+                        </Tooltip>
                       ) : null}
                       {status ? (
-                        <span
-                          className={`h-2 w-2 rounded-full shrink-0 ${status.dotClass}`}
-                          title={`${status.label}${el.news ? `: ${el.news}` : ''}`}
-                        />
+                        <Tooltip content={`${status.label}${el.news ? `: ${el.news}` : ''}`}>
+                          <span className={`h-2 w-2 rounded-full shrink-0 ${status.dotClass}`} />
+                        </Tooltip>
                       ) : null}
                     </div>
 
@@ -563,10 +705,29 @@ export function TransferMarket({
                       <span className="font-semibold text-emerald-600 dark:text-emerald-400">
                         xP {xPtsGw.toFixed(1)} · 5G {xPts5.toFixed(1)}
                       </span>
-                      <span>DC {defcon90.toFixed(1)}</span>
-                      <span className={netTr >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
-                        {netTr >= 0 ? '+' : ''}
-                        {(netTr / 1000).toFixed(0)}k
+                      {isPer90Qualified(el) ? (
+                        <span>DC {defcon90.toFixed(1)}</span>
+                      ) : el.minutes > 0 ? (
+                        <Tooltip
+                          content={`Low sample (${el.minutes} season mins, ${defcon90.toFixed(1)} raw/90)`}
+                        >
+                          <span className="cursor-help text-[var(--text-muted)]">
+                            DC —
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        <span className="text-[var(--text-muted)]">DC —</span>
+                      )}
+                      <span
+                        className={
+                          netTrFmt.tone === 'positive'
+                            ? 'text-emerald-500'
+                            : netTrFmt.tone === 'negative'
+                              ? 'text-rose-500'
+                              : 'text-[var(--text-muted)]'
+                        }
+                      >
+                        {netTrFmt.text}
                       </span>
                       {eoPct !== undefined ? (
                         <span className="text-indigo-500 dark:text-indigo-300">

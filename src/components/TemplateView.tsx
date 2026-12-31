@@ -84,7 +84,7 @@ export function TemplateView({
     const chosen: FplElement[] = [];
 
     const ranked = elements
-      .filter((e) => !e.removed)
+      .filter((e) => !e.removed && e.can_select)
       .map((el) => ({
         el,
         stat: templateSnapshot.players[el.id],

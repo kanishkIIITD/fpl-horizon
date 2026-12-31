@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Crown,
-  Loader2,
   Minus,
   ShieldCheck,
   Swords,
@@ -19,6 +18,7 @@ import {
   computeRivalComparison,
   type RivalDiffPlayerRow,
 } from '@/engine/rivalCompare';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type {
   BaselineState,
   ClassicLeagueStandingsPayload,
@@ -36,6 +36,8 @@ interface MiniLeagueViewProps {
   teamsById: Map<number, FplTeam>;
   fixtures: FplFixture[];
   onInspectPlayer: (id: number) => void;
+  onFocusImport?: () => void;
+  onRefreshLiveSquad?: () => void;
 }
 
 function formatSigned(val: number): string {
@@ -147,6 +149,8 @@ export function MiniLeagueView({
   teamsById,
   fixtures,
   onInspectPlayer,
+  onFocusImport,
+  onRefreshLiveSquad,
 }: MiniLeagueViewProps) {
   const [showPublic, setShowPublic] = useState(false);
   const allLeagues = useMemo(() => baseline.classicLeagues ?? [], [baseline.classicLeagues]);
@@ -432,10 +436,19 @@ export function MiniLeagueView({
         <h3 className="text-sm font-bold text-[var(--text-primary)]">
           Import your live FPL Team ID to spy on Mini-Leagues
         </h3>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+        <p className="mx-auto mt-1 max-w-md text-xs text-[var(--text-secondary)]">
           Compare live squads, captaincy cover, hits, remaining chips, and exact
           differentials head-to-head against any mini-league rival.
         </p>
+        {onFocusImport ? (
+          <button
+            type="button"
+            onClick={onFocusImport}
+            className="mt-4 inline-flex h-8 items-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+          >
+            Import Team ID
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -447,10 +460,18 @@ export function MiniLeagueView({
         <h3 className="text-sm font-bold text-[var(--text-primary)]">
           No classic mini-leagues loaded for this plan
         </h3>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Click <strong>Refresh Live Squad</strong> (or re-import Team ID #{baseline.entryId})
-          to pull your latest classic mini-league list.
+        <p className="mx-auto mt-1 max-w-md text-xs text-[var(--text-secondary)]">
+          Re-import Team ID #{baseline.entryId} to pull your latest classic mini-league list.
         </p>
+        {onRefreshLiveSquad ? (
+          <button
+            type="button"
+            onClick={onRefreshLiveSquad}
+            className="mt-4 inline-flex h-8 items-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+          >
+            Refresh Live Squad
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -558,9 +579,10 @@ export function MiniLeagueView({
           </div>
 
           {loadingStandings && !standings ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--text-muted)]">
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
-              Loading standings…
+            <div className="space-y-2 p-3.5">
+              {Array.from({ length: 8 }, (_, i) => (
+                <div key={i} className="h-7 w-full animate-pulse rounded bg-[var(--bg-subtle)]" />
+              ))}
             </div>
           ) : (
             <div className="relative">
@@ -572,11 +594,10 @@ export function MiniLeagueView({
                       <th className="px-2 py-2">Manager / Team</th>
                       <th className="px-2 py-2 text-right">GW</th>
                       <th className="px-2 py-2 text-right">Tot</th>
-                      <th
-                        className="px-2 py-2 text-right whitespace-nowrap"
-                        title="Rival total minus your total (negative green = you are ahead)"
-                      >
-                        Gap vs You
+                      <th className="px-2 py-2 text-right whitespace-nowrap">
+                        <Tooltip content="Rival total minus your total (negative green = you are ahead)">
+                          <span className="cursor-help">Gap vs You</span>
+                        </Tooltip>
                       </th>
                       <th className="px-3 py-2 text-right">Action</th>
                     </tr>
@@ -682,9 +703,24 @@ export function MiniLeagueView({
               Select a rival from the standings table to compare squads head-to-head.
             </div>
           ) : loadingRival || !comparison ? (
-            <div className="surface-card flex items-center justify-center gap-2 rounded-xl p-12 text-xs text-[var(--text-muted)]">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
-              Loading rival GW{currentGw} squad…
+            <div className="space-y-3">
+              <div className="surface-card space-y-3 rounded-xl p-4">
+                <div className="h-4 w-48 animate-pulse rounded bg-[var(--bg-subtle)]" />
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {Array.from({ length: 4 }, (_, i) => (
+                    <div key={i} className="h-14 animate-pulse rounded-lg bg-[var(--bg-subtle)]" />
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {Array.from({ length: 2 }, (_, i) => (
+                  <div key={i} className="surface-card space-y-2 rounded-xl p-3">
+                    {Array.from({ length: 4 }, (_, j) => (
+                      <div key={j} className="h-6 animate-pulse rounded bg-[var(--bg-subtle)]" />
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           ) : (
             <>

@@ -3,8 +3,14 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpDown, Crown, Info, Repeat2 } from 'lucide-react';
 import { formatMoney, POSITION_SHORT } from '@/engine/constants';
-import { getFdrClasses, getStatusMeta } from '@/lib/fplVisuals';
+import {
+  formatNetTransfers,
+  getFdrClasses,
+  getStatusMeta,
+  isPer90Qualified,
+} from '@/lib/fplVisuals';
 import { ClubCrestImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type {
   FplElement,
   FplTeam,
@@ -101,6 +107,15 @@ export function ListView({
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
     items.sort((a, b) => {
+      if (sortKey === 'xgi90' || sortKey === 'defcon90') {
+        const qa = isPer90Qualified(a.el) ? 1 : 0;
+        const qb = isPer90Qualified(b.el) ? 1 : 0;
+        if (qa !== qb) return qb - qa;
+        const rateA = sortKey === 'xgi90' ? a.xgi90 : a.defcon90;
+        const rateB = sortKey === 'xgi90' ? b.xgi90 : b.defcon90;
+        const diff = sortDir === 'asc' ? rateA - rateB : rateB - rateA;
+        return diff !== 0 ? diff : b.el.minutes - a.el.minutes;
+      }
       let cmp = 0;
       switch (sortKey) {
         case 'pos':
@@ -123,12 +138,6 @@ export function ListView({
           break;
         case 'xpts_5':
           cmp = a.xPts5 - b.xPts5;
-          break;
-        case 'xgi90':
-          cmp = a.xgi90 - b.xgi90;
-          break;
-        case 'defcon90':
-          cmp = a.defcon90 - b.defcon90;
           break;
         case 'net_tr':
           cmp = a.netTr - b.netTr;
@@ -186,6 +195,7 @@ export function ListView({
           <tbody className="divide-y divide-[var(--border-hairline)]">
             {rows.map(({ el, resolved, team, xPtsGw, xPts5, xgi90, defcon90, netTr }) => {
               const status = getStatusMeta(el.status);
+              const netTrFmt = formatNetTransfers(netTr);
               const isSelected = selectedPlayerId === el.id;
               const byGw = fixtureIndex.get(el.team);
               const sp = [
@@ -250,10 +260,30 @@ export function ListView({
                     {xPts5.toFixed(1)}
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-[var(--text-secondary)]">
-                    {xgi90.toFixed(2)}
+                    {isPer90Qualified(el) ? (
+                      xgi90.toFixed(2)
+                    ) : el.minutes > 0 ? (
+                      <Tooltip
+                        content={`Low sample (${el.minutes} season mins, ${xgi90.toFixed(2)} raw/90)`}
+                      >
+                        <span className="cursor-help text-[var(--text-muted)]">—</span>
+                      </Tooltip>
+                    ) : (
+                      <span className="text-[var(--text-muted)]">—</span>
+                    )}
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-[var(--text-secondary)]">
-                    {defcon90.toFixed(1)}
+                    {isPer90Qualified(el) ? (
+                      defcon90.toFixed(1)
+                    ) : el.minutes > 0 ? (
+                      <Tooltip
+                        content={`Low sample (${el.minutes} season mins, ${defcon90.toFixed(1)} raw/90)`}
+                      >
+                        <span className="cursor-help text-[var(--text-muted)]">—</span>
+                      </Tooltip>
+                    ) : (
+                      <span className="text-[var(--text-muted)]">—</span>
+                    )}
                   </td>
                   <td className="px-1.5 py-1.5 text-center">
                     {sp.length > 0 ? (
@@ -266,11 +296,14 @@ export function ListView({
                   </td>
                   <td
                     className={`px-2 py-1.5 text-right text-[10.5px] font-medium tabular-nums ${
-                      netTr >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                      netTrFmt.tone === 'positive'
+                        ? 'text-emerald-500'
+                        : netTrFmt.tone === 'negative'
+                          ? 'text-rose-500'
+                          : 'text-[var(--text-muted)]'
                     }`}
                   >
-                    {netTr >= 0 ? '+' : ''}
-                    {(netTr / 1000).toFixed(0)}k
+                    {netTrFmt.text}
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-[var(--text-primary)]">
                     {el.total_points}

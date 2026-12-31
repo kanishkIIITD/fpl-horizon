@@ -503,7 +503,14 @@ export const usePlannerStore = create<PlannerStoreState>()(
           pendingTransferOutId: null,
         }),
 
-      setMainView: (mainView) => set({ mainView }),
+      setMainView: (mainView) =>
+        set((state) => ({
+          mainView,
+          pendingTransferOutId:
+            mainView === 'live' || mainView === 'review' || mainView === 'leagues'
+              ? null
+              : state.pendingTransferOutId,
+        })),
       setRightTab: (rightTab) => set({ rightTab }),
       setMobileTab: (mobileTab) =>
         set((state) => ({
@@ -943,7 +950,8 @@ export const usePlannerStore = create<PlannerStoreState>()(
             ...plan,
             overrides: {
               ...plan.overrides,
-              bankTenths,
+              bankTenths:
+                bankTenths === undefined ? undefined : Math.max(0, bankTenths),
             },
           }))
         ),

@@ -17,8 +17,10 @@ import {
   Sun,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { extractEntryId, formatDeadlineLocal } from '@/lib/fplVisuals';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { usePlannerStore } from '@/store/plannerStore';
 import type { FplEvent, SavedPlan } from '@/types/fpl';
 
@@ -32,6 +34,7 @@ interface HeaderProps {
   onComparePlans?: () => void;
   onCopySummary?: () => void;
   onOpenModelInfo?: () => void;
+  onOpenCommandPalette?: () => void;
   onFeedback: (msg: string, kind: 'ok' | 'err') => void;
 }
 
@@ -67,6 +70,7 @@ export function Header({
   onComparePlans,
   onCopySummary,
   onOpenModelInfo,
+  onOpenCommandPalette,
   onFeedback,
 }: HeaderProps) {
   const theme = usePlannerStore((s) => s.theme);
@@ -89,6 +93,7 @@ export function Header({
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const recentRef = useRef<HTMLDivElement>(null);
+  const teamInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const sync = () => setNowMs(Date.now());
@@ -186,14 +191,28 @@ export function Header({
         >
           <div className="relative flex-1" ref={recentRef}>
             <input
+              ref={teamInputRef}
               type="text"
               value={teamInput}
               onChange={(e) => setTeamInput(e.target.value)}
               onFocus={() => recentTeams.length > 0 && setRecentOpen(true)}
               placeholder="Team ID or FPL entry URL..."
               aria-label="FPL Team ID or URL"
-              className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-emerald-500/70 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pl-2.5 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-emerald-500/70 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
+            {teamInput.length > 0 ? (
+              <button
+                type="button"
+                aria-label="Clear team input"
+                onClick={() => {
+                  setTeamInput('');
+                  teamInputRef.current?.focus();
+                }}
+                className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}
             {recentOpen && recentTeams.length > 0 ? (
               <div className="absolute left-0 top-9 z-50 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] py-1 shadow-2xl">
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -231,39 +250,54 @@ export function Header({
             Load
           </button>
 
-          <button
-            type="button"
-            onClick={onLoadDemo}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0 transition-colors"
-            title="Build a legal £100.0m squad from live top-owned players"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
-            <span className="hidden sm:inline">Demo</span>
-          </button>
+          <Tooltip content="Build a legal £100.0m squad from live top-owned players">
+            <button
+              type="button"
+              onClick={onLoadDemo}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0 transition-colors"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="hidden sm:inline">Demo</span>
+            </button>
+          </Tooltip>
         </form>
 
-        {/* Right Group: Plan Switcher, Live Deadline Pill, Theme Toggle */}
-        <div className="flex items-center gap-2 order-2 md:order-3 shrink-0">
+        {/* Right Group: ⌘K Trigger, Plan Switcher, Live Deadline Pill, Theme Toggle */}
+        <div className="flex items-center gap-1.5 sm:gap-2 order-2 md:order-3 shrink-0">
+          {onOpenCommandPalette ? (
+            <Tooltip content="Quick jump to views, actions, or players (⌘K / Ctrl+K)">
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-label="Open command palette"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 font-mono text-[11px] font-semibold text-[var(--text-secondary)] hover:border-emerald-500/50 hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 transition-colors"
+              >
+                <span>⌘K</span>
+              </button>
+            </Tooltip>
+          ) : null}
+
           {nextEvent ? (
-            <div
-              title={formatDeadlineLocal(nextEvent.deadline_time)}
-              className={[
-                'hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium tabular-nums shrink-0',
-                countdown?.urgency === 'red'
-                  ? 'border-rose-500/50 bg-rose-500/12 text-rose-500 dark:text-rose-300 animate-pulse'
-                  : countdown?.urgency === 'amber'
-                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]',
-              ].join(' ')}
-            >
-              <Clock className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-              <span className="font-semibold text-[var(--text-primary)]">
-                GW{nextEvent.id}
-              </span>
-              <span className="font-mono font-semibold text-[var(--text-primary)]">
-                {countdown ? countdown.text : '—'}
-              </span>
-            </div>
+            <Tooltip content={`GW${nextEvent.id} deadline: ${formatDeadlineLocal(nextEvent.deadline_time)}`}>
+              <div
+                className={[
+                  'hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium tabular-nums shrink-0',
+                  countdown?.urgency === 'red'
+                    ? 'border-rose-500/50 bg-rose-500/12 text-rose-500 dark:text-rose-300 animate-pulse'
+                    : countdown?.urgency === 'amber'
+                      ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]',
+                ].join(' ')}
+              >
+                <Clock className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                <span className="font-semibold text-[var(--text-primary)]">
+                  GW{nextEvent.id}
+                </span>
+                <span className="font-mono font-semibold text-[var(--text-primary)]">
+                  {countdown ? countdown.text : '—'}
+                </span>
+              </div>
+            </Tooltip>
           ) : null}
 
           {plans.length > 0 && activePlan ? (
@@ -442,27 +476,29 @@ export function Header({
           ) : null}
 
           {onOpenModelInfo ? (
-            <button
-              type="button"
-              onClick={onOpenModelInfo}
-              title="Model & Backtest Methodology"
-              aria-label="Model and backtest methodology"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-            >
-              <Info className="h-3.5 w-3.5 text-emerald-500" />
-              <span className="hidden sm:inline">Model</span>
-            </button>
+            <Tooltip content="Model & Backtest Methodology">
+              <button
+                type="button"
+                onClick={onOpenModelInfo}
+                aria-label="Model and backtest methodology"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              >
+                <Info className="h-3.5 w-3.5 text-emerald-500" />
+                <span className="hidden sm:inline">Model</span>
+              </button>
+            </Tooltip>
           ) : null}
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-          >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+          <Tooltip content={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </Tooltip>
         </div>
       </div>
     </header>

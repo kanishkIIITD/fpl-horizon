@@ -24,6 +24,7 @@ import {
   formatMoney,
 } from '@/engine/constants';
 import { formatDeadlineLocal } from '@/lib/fplVisuals';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type { MainViewMode } from '@/store/plannerStore';
 import type {
   BaselineState,
@@ -45,6 +46,7 @@ interface CommandLayersProps {
   mainView: MainViewMode;
   hasOverrides: boolean;
   autoPicking: boolean;
+  hasLiveMatchInPlay?: boolean;
   onSelectView: (view: MainViewMode) => void;
   onSelectGw: (gw: number) => void;
   onChangeHorizon: (len: 5 | 8) => void;
@@ -61,17 +63,29 @@ function describeChipReason(avail: ChipAvailability): string {
     : formatChipReason(avail.status, avail.usedEvent, avail.half);
 }
 
-const VIEW_TABS: Array<{ id: MainViewMode; label: string; icon: typeof LayoutGrid }> = [
+const PLAN_TABS: Array<{ id: MainViewMode; label: string; icon: typeof LayoutGrid }> = [
   { id: 'pitch', label: 'Pitch', icon: LayoutGrid },
   { id: 'list', label: 'List', icon: List },
   { id: 'ticker', label: 'Fixtures', icon: CalendarRange },
   { id: 'captaincy', label: 'Captaincy', icon: Crown },
   { id: 'template', label: 'Template & EO', icon: Users },
   { id: 'optimizer', label: 'Optimizer', icon: Cpu },
+];
+
+const MATCHDAY_TABS: Array<{ id: MainViewMode; label: string; icon: typeof LayoutGrid }> = [
   { id: 'live', label: 'Live', icon: Activity },
   { id: 'review', label: 'Review', icon: BarChart3 },
   { id: 'leagues', label: 'Leagues', icon: Swords },
 ];
+
+const PLANNING_VIEWS = new Set<MainViewMode>([
+  'pitch',
+  'list',
+  'ticker',
+  'captaincy',
+  'template',
+  'optimizer',
+]);
 
 export function CommandLayers({
   baseline,
@@ -85,6 +99,7 @@ export function CommandLayers({
   mainView,
   hasOverrides,
   autoPicking,
+  hasLiveMatchInPlay = false,
   onSelectView,
   onSelectGw,
   onChangeHorizon,
@@ -99,6 +114,33 @@ export function CommandLayers({
       ? Math.max(0.01, (baseline.overallRank / totalPlayers) * 100)
       : null;
   const tvPlusBank = gwData.squadValueTenths + gwData.bankTenths;
+  const showCommandBar = PLANNING_VIEWS.has(mainView);
+
+  const renderTabButton = ({ id, label, icon: Icon }: { id: MainViewMode; label: string; icon: typeof LayoutGrid }) => {
+    const active = mainView === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => onSelectView(id)}
+        className={[
+          'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap',
+          active
+            ? 'bg-emerald-600 text-white shadow-sm'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
+        ].join(' ')}
+      >
+        <Icon className="h-3.5 w-3.5" />
+        {label}
+        {id === 'live' && hasLiveMatchInPlay ? (
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"
+            aria-label="Matches in play"
+          />
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <>
@@ -110,25 +152,12 @@ export function CommandLayers({
             aria-label="Primary views"
             className="hidden lg:flex items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5"
           >
-            {VIEW_TABS.map(({ id, label, icon: Icon }) => {
-              const active = mainView === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onSelectView(id)}
-                  className={[
-                    'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap',
-                    active
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
-                  ].join(' ')}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {label}
-                </button>
-              );
-            })}
+            {PLAN_TABS.map(renderTabButton)}
+            <span
+              aria-hidden="true"
+              className="mx-1 h-4 w-px shrink-0 bg-[var(--border-strong)]"
+            />
+            {MATCHDAY_TABS.map(renderTabButton)}
           </nav>
 
           {/* Manager Identity Block */}
@@ -189,7 +218,8 @@ export function CommandLayers({
         </div>
       </div>
 
-      {/* Layer 3 — Integrated Planner Command Bar */}
+      {/* Layer 3 — Integrated Planner Command Bar (planning views only) */}
+      {showCommandBar ? (
       <div className="mx-auto w-full max-w-[1920px] px-4 pt-3 xl:px-8">
         <div className="surface-card flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3 py-2">
           {/* Left: GW Timeline Pills + 5W/8W toggle (wrap cleanly without clipping 5W/8W) */}
@@ -203,38 +233,41 @@ export function CommandLayers({
                 const chipShort = g.activeChip ? CHIP_LABELS[g.activeChip].short : null;
 
                 return (
-                  <button
+                  <Tooltip
                     key={g.gw}
-                    type="button"
-                    onClick={() => onSelectGw(g.gw)}
-                    title={ev ? formatDeadlineLocal(ev.deadline_time) : undefined}
-                    className={[
-                      'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 font-mono text-xs font-semibold tabular-nums transition-all cursor-pointer',
-                      selected
-                        ? 'border-emerald-500/70 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/25'
-                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
-                    ].join(' ')}
+                    content={ev ? `GW${g.gw} deadline: ${formatDeadlineLocal(ev.deadline_time)}` : ''}
                   >
-                    <span>GW{g.gw}</span>
-                    {chipShort ? (
-                      <span className="rounded bg-indigo-500/20 px-1 py-0.5 text-[9px] font-bold text-indigo-600 dark:text-indigo-300 leading-none">
-                        {chipShort}
-                      </span>
-                    ) : null}
-                    {g.transfersUsed > 0 ? (
-                      <span className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[9px] text-[var(--text-primary)] leading-none">
-                        {g.transfersUsed}T
-                      </span>
-                    ) : null}
-                    {g.hitPoints > 0 ? (
-                      <span className="rounded bg-rose-500/20 px-1 py-0.5 text-[9px] font-bold text-rose-500 leading-none">
-                        -{g.hitPoints}
-                      </span>
-                    ) : null}
-                    {hasWarn ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                    ) : null}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectGw(g.gw)}
+                      className={[
+                        'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 font-mono text-xs font-semibold tabular-nums transition-all cursor-pointer',
+                        selected
+                          ? 'border-emerald-500/70 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/25'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
+                      ].join(' ')}
+                    >
+                      <span>GW{g.gw}</span>
+                      {chipShort ? (
+                        <span className="rounded bg-indigo-500/20 px-1 py-0.5 text-[9px] font-bold text-indigo-600 dark:text-indigo-300 leading-none">
+                          {chipShort}
+                        </span>
+                      ) : null}
+                      {g.transfersUsed > 0 ? (
+                        <span className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[9px] text-[var(--text-primary)] leading-none">
+                          {g.transfersUsed}T
+                        </span>
+                      ) : null}
+                      {g.hitPoints > 0 ? (
+                        <span className="rounded bg-rose-500/20 px-1 py-0.5 text-[9px] font-bold text-rose-500 leading-none">
+                          -{g.hitPoints}
+                        </span>
+                      ) : null}
+                      {hasWarn ? (
+                        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                      ) : null}
+                    </button>
+                  </Tooltip>
                 );
               })}
             </div>
@@ -277,19 +310,20 @@ export function CommandLayers({
                   -{gwData.hitPoints}
                 </span>
               ) : null}
-              <span
-                className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-bold text-emerald-700 dark:text-emerald-300"
-                title={
+              <Tooltip
+                content={
                   hasMinutesOverrides
                     ? 'Net Poisson xPts (includes manual minutes overrides)'
                     : 'Net Poisson xPts after hits'
                 }
               >
-                {gwProjectedXPts.toFixed(1)} xP
-                {hasMinutesOverrides ? (
-                  <span className="ml-0.5 text-amber-600 dark:text-amber-300">*</span>
-                ) : null}
-              </span>
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-bold text-emerald-700 dark:text-emerald-300">
+                  {gwProjectedXPts.toFixed(1)} xP
+                  {hasMinutesOverrides ? (
+                    <span className="ml-0.5 text-amber-600 dark:text-amber-300">*</span>
+                  ) : null}
+                </span>
+              </Tooltip>
             </div>
 
             <div className="hidden xl:block h-5 w-px bg-[var(--border-hairline)]" />
@@ -301,49 +335,54 @@ export function CommandLayers({
                 const isActive = avail.status === 'active';
                 const disabled = !avail.available && !isActive;
                 return (
-                  <button
-                    key={chip}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onToggleChip(chip)}
-                    title={describeChipReason(avail)}
-                    className={[
-                      'inline-flex h-7 items-center gap-1 rounded-md border px-2 font-mono text-[10.5px] font-semibold transition-colors',
-                      isActive
-                        ? 'border-indigo-500 bg-indigo-600 text-white cursor-pointer'
-                        : avail.available
-                          ? 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-indigo-400 hover:bg-indigo-500/10 cursor-pointer'
-                          : 'border-[var(--border-strong)]/70 bg-[var(--bg-subtle)] text-slate-700 dark:text-slate-300 opacity-90 cursor-not-allowed line-through',
-                    ].join(' ')}
-                  >
-                    {CHIP_LABELS[chip].short}
-                    {avail.status === 'used_history' || avail.status === 'used_plan' ? (
-                      <span className="no-underline text-[8.5px] opacity-85">
-                        {avail.usedEvent}
-                      </span>
-                    ) : avail.status === 'consecutive_freehit' ? (
-                      <span className="no-underline text-[8.5px]">BLK</span>
-                    ) : null}
-                  </button>
+                  <Tooltip key={chip} content={describeChipReason(avail)}>
+                    <span className="inline-flex">
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => onToggleChip(chip)}
+                        className={[
+                          'inline-flex h-7 items-center gap-1 rounded-md border px-2 font-mono text-[10.5px] font-semibold transition-colors',
+                          isActive
+                            ? 'border-indigo-500 bg-indigo-600 text-white cursor-pointer'
+                            : avail.available
+                              ? 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-indigo-400 hover:bg-indigo-500/10 cursor-pointer'
+                              : 'border-[var(--border-strong)]/70 bg-[var(--bg-subtle)] text-slate-700 dark:text-slate-300 opacity-90 cursor-not-allowed line-through',
+                        ].join(' ')}
+                      >
+                        {CHIP_LABELS[chip].short}
+                        {avail.status === 'used_history' || avail.status === 'used_plan' ? (
+                          <span className="no-underline text-[8.5px] opacity-85">
+                            {avail.usedEvent}
+                          </span>
+                        ) : avail.status === 'consecutive_freehit' ? (
+                          <span className="no-underline text-[8.5px]">BLK</span>
+                        ) : null}
+                      </button>
+                    </span>
+                  </Tooltip>
                 );
               })}
             </div>
 
             {/* 1-Click Auto-Pick XI */}
-            <button
-              type="button"
-              disabled={autoPicking}
-              onClick={onAutoPickXi}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-55 cursor-pointer transition-colors"
-              title={`Solve optimal Starting XI, Captain & Bench order for GW ${gwData.gw}`}
-            >
-              {autoPicking ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Wand2 className="h-3 w-3" />
-              )}
-              Auto-Pick XI
-            </button>
+            <Tooltip content={`Solve optimal Starting XI, Captain & Bench order for GW ${gwData.gw}`}>
+              <span className="inline-flex">
+                <button
+                  type="button"
+                  disabled={autoPicking}
+                  onClick={onAutoPickXi}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-55 cursor-pointer transition-colors"
+                >
+                  {autoPicking ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Wand2 className="h-3 w-3" />
+                  )}
+                  Auto-Pick XI
+                </button>
+              </span>
+            </Tooltip>
 
             <button
               type="button"
@@ -358,15 +397,16 @@ export function CommandLayers({
               <span className="hidden sm:inline">Overrides</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onResetGw}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-rose-400/50 hover:text-rose-500 cursor-pointer transition-colors"
-              title={`Reset GW ${gwData.gw}`}
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span className="hidden sm:inline">Reset</span>
-            </button>
+            <Tooltip content={`Reset GW ${gwData.gw} mutations`}>
+              <button
+                type="button"
+                onClick={onResetGw}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-rose-400/50 hover:text-rose-500 cursor-pointer transition-colors"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span className="hidden sm:inline">Reset</span>
+              </button>
+            </Tooltip>
           </div>
         </div>
 
@@ -418,6 +458,7 @@ export function CommandLayers({
           </div>
         ) : null}
       </div>
+      ) : null}
     </>
   );
 }

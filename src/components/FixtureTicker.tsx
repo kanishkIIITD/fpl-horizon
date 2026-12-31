@@ -5,6 +5,7 @@ import { ArrowUpDown, ChevronDown, ChevronUp } from 'lucide-react';
 import { getAverageDifficulty } from '@/engine/rules';
 import { getFdrClasses } from '@/lib/fplVisuals';
 import { ClubCrestImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type { ClubProjectionsResult } from '@/engine/projections';
 import type {
   FplElement,
@@ -195,6 +196,22 @@ export function FixtureTicker({
             />
             My Squad Clubs Only
           </label>
+
+          {onlyMyClubs ||
+          sortBy !== 'metric' ||
+          sortAsc !== (mode !== 'xg_cs') ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyMyClubs(false);
+                setSortBy('metric');
+                setSortAsc(mode !== 'xg_cs');
+              }}
+              className="text-[11px] font-semibold text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Reset
+            </button>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
@@ -344,36 +361,36 @@ export function FixtureTicker({
                           <td key={g} className="px-1 py-1 text-center">
                             <div className="flex flex-col gap-0.5">
                               {matches.slice(0, 2).map((m) => (
-                                <div
+                                <Tooltip
                                   key={m.fixtureId}
-                                  title={
+                                  content={
                                     m.oddsBlended
                                       ? `GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · Blended with Dixon-Coles bookmaker implied goals & clean sheets`
                                       : `GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · xG Poisson projection`
                                   }
-                                  className={`mx-auto flex w-full min-w-[74px] flex-col items-center justify-center rounded border px-1 py-0.5 text-[9px] leading-tight tabular-nums ${
-                                    m.cleanSheetProb >= 0.35 || m.projectedGoalsFor >= 1.85
-                                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
-                                      : m.projectedGoalsFor <= 1.0 && m.cleanSheetProb <= 0.2
-                                        ? 'border-rose-500/45 bg-rose-500/12 text-rose-800 dark:text-rose-200'
-                                        : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                                  }`}
                                 >
-                                  <span className="inline-flex items-center gap-1 font-bold">
-                                    {m.opponentShort} ({m.isHome ? 'H' : 'A'})
-                                    {m.oddsBlended ? (
-                                      <span
-                                        className="rounded bg-indigo-500/20 px-1 py-[0.5px] font-sans text-[7.5px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300"
-                                        title="Blended with Dixon-Coles bookmaker implied goals & clean sheets"
-                                      >
-                                        Odds
-                                      </span>
-                                    ) : null}
-                                  </span>
-                                  <span className="text-[8.5px] opacity-90">
-                                    xG {m.projectedGoalsFor.toFixed(1)} · CS {Math.round(m.cleanSheetProb * 100)}%
-                                  </span>
-                                </div>
+                                  <div
+                                    className={`mx-auto flex w-full min-w-[74px] flex-col items-center justify-center rounded border px-1 py-0.5 text-[9px] leading-tight tabular-nums ${
+                                      m.cleanSheetProb >= 0.35 || m.projectedGoalsFor >= 1.85
+                                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                                        : m.projectedGoalsFor <= 1.0 && m.cleanSheetProb <= 0.2
+                                          ? 'border-rose-500/45 bg-rose-500/12 text-rose-800 dark:text-rose-200'
+                                          : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <span className="inline-flex items-center gap-1 font-bold">
+                                      {m.opponentShort} ({m.isHome ? 'H' : 'A'})
+                                      {m.oddsBlended ? (
+                                        <span className="rounded bg-indigo-500/20 px-1 py-[0.5px] font-sans text-[7.5px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                                          Odds
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                    <span className="text-[8.5px] opacity-90">
+                                      xG {m.projectedGoalsFor.toFixed(1)} · CS {Math.round(m.cleanSheetProb * 100)}%
+                                    </span>
+                                  </div>
+                                </Tooltip>
                               ))}
                             </div>
                           </td>
@@ -391,19 +408,22 @@ export function FixtureTicker({
                                     ? m.defenseFdr
                                     : m.difficulty;
                               return (
-                                <div
+                                <Tooltip
                                   key={m.fixtureId}
-                                  className={`relative mx-auto flex ${matches.length > 1 ? 'h-4 text-[8.5px]' : 'h-8 text-[10px]'} w-full min-w-[66px] items-center justify-center rounded border font-bold tracking-tight ${getFdrClasses(diff)}`}
-                                  title={`GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · xG ${m.projectedGoalsFor.toFixed(2)} · xGA ${m.projectedGoalsAgainst.toFixed(2)} · CS ${Math.round(m.cleanSheetProb * 100)}%${m.oddsBlended ? ' · Market Odds (Dixon-Coles)' : ''}`}
+                                  content={`GW${g}: ${m.opponentShort} (${m.isHome ? 'H' : 'A'}) · xG ${m.projectedGoalsFor.toFixed(2)} · xGA ${m.projectedGoalsAgainst.toFixed(2)} · CS ${Math.round(m.cleanSheetProb * 100)}%${m.oddsBlended ? ' · Market Odds (Dixon-Coles)' : ''}`}
                                 >
-                                  {m.opponentShort} ({m.isHome ? 'H' : 'A'})
-                                  {m.oddsBlended ? (
-                                    <span
-                                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-indigo-400"
-                                      aria-label="Market Odds blended"
-                                    />
-                                  ) : null}
-                                </div>
+                                  <div
+                                    className={`relative mx-auto flex ${matches.length > 1 ? 'h-4 text-[8.5px]' : 'h-8 text-[10px]'} w-full min-w-[66px] items-center justify-center rounded border font-bold tracking-tight ${getFdrClasses(diff)}`}
+                                  >
+                                    {m.opponentShort} ({m.isHome ? 'H' : 'A'})
+                                    {m.oddsBlended ? (
+                                      <span
+                                        className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-indigo-400"
+                                        aria-label="Market Odds blended"
+                                      />
+                                    ) : null}
+                                  </div>
+                                </Tooltip>
                               );
                             })}
                           </div>

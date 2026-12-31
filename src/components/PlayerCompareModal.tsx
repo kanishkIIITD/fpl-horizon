@@ -8,9 +8,10 @@ import {
   getYellowCardRisk,
   isDefConStandout,
 } from '@/engine/signals';
-import { getFdrClasses, getStatusMeta } from '@/lib/fplVisuals';
+import { getFdrClasses, getStatusMeta, isPer90Qualified } from '@/lib/fplVisuals';
 import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import { ClubCrestImg, PlayerPhotoImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type { ClubProjectionsResult } from '@/engine/projections';
 import type {
   FplElement,
@@ -34,14 +35,27 @@ interface PlayerCompareModalProps {
   onClose: () => void;
 }
 
-function bestIndexes(values: number[], higherIsBetter = true): Set<number> {
+function bestIndexes(
+  values: number[],
+  higherIsBetter = true,
+  eligible?: boolean[]
+): Set<number> {
   const winners = new Set<number>();
-  if (values.length < 2) return winners;
-  const target = higherIsBetter ? Math.max(...values) : Math.min(...values);
-  const allEqual = values.every((v) => Math.abs(v - target) < 1e-6);
+  const validIndices = values
+    .map((_, idx) => idx)
+    .filter((idx) => (eligible ? eligible[idx] : true));
+  if (validIndices.length < 2) {
+    if (validIndices.length === 1 && eligible && values.length >= 2) {
+      winners.add(validIndices[0]);
+    }
+    return winners;
+  }
+  const validVals = validIndices.map((idx) => values[idx]);
+  const target = higherIsBetter ? Math.max(...validVals) : Math.min(...validVals);
+  const allEqual = validVals.every((v) => Math.abs(v - target) < 1e-6);
   if (allEqual) return winners;
-  values.forEach((v, idx) => {
-    if (Math.abs(v - target) < 1e-6) winners.add(idx);
+  validIndices.forEach((idx) => {
+    if (Math.abs(values[idx] - target) < 1e-6) winners.add(idx);
   });
   return winners;
 }
@@ -140,11 +154,51 @@ export function PlayerCompareModal({
   const bestHorizon = bestIndexes(rows.map((r) => r.horizonXPts));
   const bestVal = bestIndexes(rows.map((r) => r.value));
   const bestXMins = bestIndexes(rows.map((r) => r.nextBr?.xMins ?? 0));
-  const bestXg90 = bestIndexes(rows.map((r) => r.xg90));
-  const bestXa90 = bestIndexes(rows.map((r) => r.xa90));
-  const bestDc90 = bestIndexes(rows.map((r) => r.dc90));
-  const bestBps90 = bestIndexes(rows.map((r) => r.bps90));
-  const bestSaves90 = bestIndexes(rows.map((r) => r.saves90));
+  const qualifiedFlags = rows.map((r) => isPer90Qualified(r.el));
+  const bestXg90 = bestIndexes(
+    rows.map((r) => r.xg90),
+    true,
+    qualifiedFlags
+  );
+  const bestXa90 = bestIndexes(
+    rows.map((r) => r.xa90),
+    true,
+    qualifiedFlags
+  );
+  const bestDc90 = bestIndexes(
+    rows.map((r) => r.dc90),
+    true,
+    qualifiedFlags
+  );
+  const bestBps90 = bestIndexes(
+    rows.map((r) => r.bps90),
+    true,
+    qualifiedFlags
+  );
+  const bestSaves90 = bestIndexes(
+    rows.map((r) => r.saves90),
+    true,
+    rows.map((r) => r.el.element_type === 1 && isPer90Qualified(r.el))
+  );
+
+  const renderPer90Cell = (
+    el: FplElement,
+    val: number,
+    decimals: number,
+    isQualified: boolean
+  ) => {
+    if (isQualified) return val.toFixed(decimals);
+    if (el.minutes > 0) {
+      return (
+        <Tooltip
+          content={`Low sample (${el.minutes} season mins, ${val.toFixed(decimals)} raw/90)`}
+        >
+          <span className="cursor-help text-[var(--text-muted)]">—</span>
+        </Tooltip>
+      );
+    }
+    return <span className="text-[var(--text-muted)]">—</span>;
+  };
 
   const cellClass = (isBest: boolean) =>
     isBest
@@ -312,7 +366,7 @@ export function PlayerCompareModal({
                   <td className="px-3 py-2 font-sans text-[11px] font-medium text-[var(--text-secondary)]">xG / 90</td>
                   {rows.map((r, i) => (
                     <td key={r.el.id} className={`px-3 py-2 text-center ${cellClass(bestXg90.has(i))}`}>
-                      {r.xg90.toFixed(2)}
+                      {renderPer90Cell(r.el, r.xg90, 2, qualifiedFlags[i])}
                     </td>
                   ))}
                 </tr>
@@ -320,7 +374,7 @@ export function PlayerCompareModal({
                   <td className="px-3 py-2 font-sans text-[11px] font-medium text-[var(--text-secondary)]">xA / 90</td>
                   {rows.map((r, i) => (
                     <td key={r.el.id} className={`px-3 py-2 text-center ${cellClass(bestXa90.has(i))}`}>
-                      {r.xa90.toFixed(2)}
+                      {renderPer90Cell(r.el, r.xa90, 2, qualifiedFlags[i])}
                     </td>
                   ))}
                 </tr>
@@ -328,7 +382,7 @@ export function PlayerCompareModal({
                   <td className="px-3 py-2 font-sans text-[11px] font-medium text-[var(--text-secondary)]">DefCon / 90</td>
                   {rows.map((r, i) => (
                     <td key={r.el.id} className={`px-3 py-2 text-center ${cellClass(bestDc90.has(i))}`}>
-                      {r.dc90.toFixed(1)}
+                      {renderPer90Cell(r.el, r.dc90, 1, qualifiedFlags[i])}
                     </td>
                   ))}
                 </tr>
@@ -336,7 +390,7 @@ export function PlayerCompareModal({
                   <td className="px-3 py-2 font-sans text-[11px] font-medium text-[var(--text-secondary)]">BPS / 90</td>
                   {rows.map((r, i) => (
                     <td key={r.el.id} className={`px-3 py-2 text-center ${cellClass(bestBps90.has(i))}`}>
-                      {r.bps90.toFixed(1)}
+                      {renderPer90Cell(r.el, r.bps90, 1, qualifiedFlags[i])}
                     </td>
                   ))}
                 </tr>
@@ -345,7 +399,9 @@ export function PlayerCompareModal({
                     <td className="px-3 py-2 font-sans text-[11px] font-medium text-[var(--text-secondary)]">Saves / 90</td>
                     {rows.map((r, i) => (
                       <td key={r.el.id} className={`px-3 py-2 text-center ${cellClass(bestSaves90.has(i))}`}>
-                        {r.el.element_type === 1 ? r.saves90.toFixed(2) : '—'}
+                        {r.el.element_type === 1
+                          ? renderPer90Cell(r.el, r.saves90, 2, qualifiedFlags[i])
+                          : '—'}
                       </td>
                     ))}
                   </tr>

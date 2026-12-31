@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { AlertTriangle, Crown, Info, Repeat2, Shield, Sparkles, Star } from 'lucide-react';
 import { formatMoney, POSITION_SHORT } from '@/engine/constants';
 import { ClubCrestImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type { ClubProjectionsResult } from '@/engine/projections';
 import type {
   FplElement,
@@ -206,27 +207,27 @@ export function CaptaincyView({
                         </span>
                       ) : null}
                       {br.promotedPenaltyTaker ? (
-                        <span
-                          className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8.5px] font-bold text-amber-700 dark:text-amber-300 leading-none"
-                          title={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}
-                        >
-                          PEN↑
-                        </span>
+                        <Tooltip content={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}>
+                          <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8.5px] font-bold text-amber-700 dark:text-amber-300 leading-none">
+                            PEN↑
+                          </span>
+                        </Tooltip>
                       ) : null}
                       {br.xgShareMult !== undefined && Math.abs(br.xgShareMult - 1) >= 0.02 ? (
-                        <span
-                          className={`rounded border px-1 py-0.5 font-mono text-[8.5px] font-bold tabular-nums leading-none ${
-                            br.xgShareMult > 1
-                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                          }`}
-                          title={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}
-                        >
-                          {br.xgShareMult > 1
-                            ? `+${Math.round((br.xgShareMult - 1) * 100)}%`
-                            : `${Math.round((br.xgShareMult - 1) * 100)}%`}{' '}
-                          xG
-                        </span>
+                        <Tooltip content={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}>
+                          <span
+                            className={`rounded border px-1 py-0.5 font-mono text-[8.5px] font-bold tabular-nums leading-none ${
+                              br.xgShareMult > 1
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {br.xgShareMult > 1
+                              ? `+${Math.round((br.xgShareMult - 1) * 100)}%`
+                              : `${Math.round((br.xgShareMult - 1) * 100)}%`}{' '}
+                            xG
+                          </span>
+                        </Tooltip>
                       ) : null}
                     </div>
                     <div className="mt-0.5 text-[10.5px] text-[var(--text-secondary)] tabular-nums">
@@ -334,27 +335,27 @@ export function CaptaincyView({
                           {team?.short_name}
                         </span>
                         {br.promotedPenaltyTaker ? (
-                          <span
-                            className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8px] font-bold text-amber-700 dark:text-amber-300 leading-none"
-                            title={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}
-                          >
-                            PEN↑
-                          </span>
+                          <Tooltip content={`GW${gwData.gw}: Promoted to penalty duty (listed #1 unavailable or reduced).`}>
+                            <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 text-[8px] font-bold text-amber-700 dark:text-amber-300 leading-none">
+                              PEN↑
+                            </span>
+                          </Tooltip>
                         ) : null}
                         {br.xgShareMult !== undefined && Math.abs(br.xgShareMult - 1) >= 0.02 ? (
-                          <span
-                            className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold tabular-nums leading-none ${
-                              br.xgShareMult > 1
-                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                            }`}
-                            title={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}
-                          >
-                            {br.xgShareMult > 1
-                              ? `+${Math.round((br.xgShareMult - 1) * 100)}%`
-                              : `${Math.round((br.xgShareMult - 1) * 100)}%`}{' '}
-                            xG
-                          </span>
+                          <Tooltip content={`GW${gwData.gw}: Team-λ active xG share renormalization from unavailable or overridden teammates.`}>
+                            <span
+                              className={`rounded border px-1 py-0.5 font-mono text-[8px] font-bold tabular-nums leading-none ${
+                                br.xgShareMult > 1
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                              }`}
+                            >
+                              {br.xgShareMult > 1
+                                ? `+${Math.round((br.xgShareMult - 1) * 100)}%`
+                                : `${Math.round((br.xgShareMult - 1) * 100)}%`}{' '}
+                              xG
+                            </span>
+                          </Tooltip>
                         ) : null}
                       </button>
                     </td>

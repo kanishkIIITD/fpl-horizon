@@ -6,6 +6,7 @@ import { formatMoney } from '@/engine/constants';
 import { getTransferMomentum, getYellowCardRisk } from '@/engine/signals';
 import { getFdrClasses, getStatusMeta } from '@/lib/fplVisuals';
 import { ClubJerseyImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type {
   FplElement,
   FplTeam,
@@ -143,19 +144,20 @@ export const PlayerCard = memo(function PlayerCard({
 
           {/* Top-Right: xPts Glass Pill */}
           <div className="absolute right-1 top-1">
-            <span
-              className="inline-flex items-center rounded-md border border-emerald-400/30 bg-black/55 px-1 py-[1px] font-mono text-[8.5px] sm:text-[9.5px] font-bold tabular-nums text-emerald-300 leading-none backdrop-blur-sm"
-              title={
+            <Tooltip
+              content={
                 isMinutesOverridden
                   ? `GW${activeGw} Poisson xPts (manual minutes override active)`
                   : `GW${activeGw} Poisson xPts`
               }
             >
-              {displayPts.toFixed(1)}
-              {isMinutesOverridden ? (
-                <span className="ml-[1px] text-amber-300">*</span>
-              ) : null}
-            </span>
+              <span className="inline-flex items-center rounded-md border border-emerald-400/30 bg-black/55 px-1 py-[1px] font-mono text-[8.5px] sm:text-[9.5px] font-bold tabular-nums text-emerald-300 leading-none backdrop-blur-sm">
+                {displayPts.toFixed(1)}
+                {isMinutesOverridden ? (
+                  <span className="ml-[1px] text-amber-300">*</span>
+                ) : null}
+              </span>
+            </Tooltip>
           </div>
 
           {/* Bottom-Left: Injury/Doubt dot + Lock/Exclude + YC ban risk / momentum */}
@@ -169,21 +171,24 @@ export const PlayerCard = memo(function PlayerCard({
               />
             ) : null}
             {ycRisk.level === 'ban_imminent' ? (
-              <span
-                className="rounded bg-amber-500/90 px-0.5 py-[1px] font-mono text-[6.5px] font-extrabold text-zinc-950 leading-none shadow"
-                title={ycRisk.tooltip}
-              >
-                {ycRisk.label.replace(' ', '')}
-              </span>
+              <Tooltip content={ycRisk.tooltip}>
+                <span className="rounded bg-amber-500/90 px-0.5 py-[1px] font-mono text-[6.5px] font-extrabold text-zinc-950 leading-none shadow">
+                  {ycRisk.label.replace(' ', '')}
+                </span>
+              </Tooltip>
             ) : null}
             {momentum.direction === 'rising_fast' ? (
-              <span title={momentum.tooltip} className="inline-flex">
-                <TrendingUp className="h-2.5 w-2.5 text-emerald-400 drop-shadow" />
-              </span>
+              <Tooltip content={momentum.tooltip}>
+                <span className="inline-flex">
+                  <TrendingUp className="h-2.5 w-2.5 text-emerald-400 drop-shadow" />
+                </span>
+              </Tooltip>
             ) : momentum.direction === 'falling_fast' ? (
-              <span title={momentum.tooltip} className="inline-flex">
-                <TrendingDown className="h-2.5 w-2.5 text-rose-400 drop-shadow" />
-              </span>
+              <Tooltip content={momentum.tooltip}>
+                <span className="inline-flex">
+                  <TrendingDown className="h-2.5 w-2.5 text-rose-400 drop-shadow" />
+                </span>
+              </Tooltip>
             ) : null}
             {isLocked ? (
               <Lock className="h-2.5 w-2.5 text-emerald-400 drop-shadow" />

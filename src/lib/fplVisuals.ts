@@ -1,4 +1,33 @@
-import type { PlayerStatus } from '@/types/fpl';
+import type { FplElement, PlayerStatus } from '@/types/fpl';
+
+export const MIN_PER90_SAMPLE_MINS = 270;
+export const MIN_PER90_RECENT_MINS = 180;
+
+export function isPer90Qualified(
+  el: Pick<FplElement, 'minutes' | 'recentForm'>
+): boolean {
+  return (
+    el.minutes >= MIN_PER90_SAMPLE_MINS ||
+    (el.recentForm?.recentMinutes ?? 0) >= MIN_PER90_RECENT_MINS
+  );
+}
+
+/**
+ * Per-90 comparator that always ranks qualified players (season >= 270m
+ * or recent 6-GW >= 180m) ahead of small-sample cameos.
+ */
+export function comparePer90Desc(
+  a: Pick<FplElement, 'minutes' | 'recentForm'>,
+  b: Pick<FplElement, 'minutes' | 'recentForm'>,
+  rateA: number,
+  rateB: number
+): number {
+  const qa = isPer90Qualified(a) ? 1 : 0;
+  const qb = isPer90Qualified(b) ? 1 : 0;
+  if (qa !== qb) return qb - qa;
+  if (rateB !== rateA) return rateB - rateA;
+  return b.minutes - a.minutes;
+}
 
 export interface ClubKitColors {
   body: string;
@@ -117,15 +146,35 @@ export function getStatusMeta(status: PlayerStatus): {
         badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
       };
     case 'u':
-    case 'n':
       return {
         label: 'Unavailable',
         dotClass: 'bg-slate-500',
         badgeClass: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30',
       };
+    case 'n':
+      return {
+        label: 'Ineligible',
+        dotClass: 'bg-amber-500',
+        badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
+      };
     default:
       return null;
   }
+}
+
+export function formatNetTransfers(net: number): {
+  text: string;
+  tone: 'positive' | 'negative' | 'neutral';
+} {
+  if (net === 0) return { text: '0', tone: 'neutral' };
+  const tone = net > 0 ? 'positive' : 'negative';
+  const sign = net > 0 ? '+' : '-';
+  const abs = Math.abs(net);
+  if (abs < 1000) {
+    return { text: `${sign}${abs}`, tone };
+  }
+  const roundedK = Math.round(abs / 1000);
+  return { text: `${sign}${roundedK}k`, tone };
 }
 
 export function extractEntryId(raw: string): number | null {

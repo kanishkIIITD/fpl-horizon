@@ -119,8 +119,9 @@ export function OverridesModal({
               <div className="mt-2 flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => onSetBank(currentBank - 1)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  onClick={() => onSetBank(Math.max(0, currentBank - 1))}
+                  disabled={currentBank <= 0}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   aria-label="Decrease bank by 0.1m"
                 >
                   <Minus className="h-3.5 w-3.5" />
@@ -263,6 +264,11 @@ export function OverridesModal({
                             </button>
                           ) : null}
                         </div>
+                        {displaySell > effNow ? (
+                          <div className="mt-0.5 text-center text-[9px] text-[var(--text-muted)]">
+                            Exceeds current price
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-2 py-1.5">
                         <div className="flex items-center justify-center gap-1">

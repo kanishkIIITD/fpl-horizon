@@ -25,9 +25,10 @@ import {
   getYellowCardRisk,
   isDefConStandout,
 } from '@/engine/signals';
-import { getStatusMeta } from '@/lib/fplVisuals';
+import { getStatusMeta, isPer90Qualified } from '@/lib/fplVisuals';
 import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 import { ClubCrestImg, PlayerPhotoImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type { ClubProjectionsResult } from '@/engine/projections';
 import type {
   FplElement,
@@ -129,6 +130,7 @@ export function PlayerDetailDrawer({
         ? (xgi / element.minutes) * 90
         : 0;
   const defcon90 = element.defensive_contribution_per_90 ?? 0;
+  const per90Qualified = isPer90Qualified(element);
   const netTr = (element.transfers_in_event ?? 0) - (element.transfers_out_event ?? 0);
   const mp =
     teamMatchesPlayed ??
@@ -223,41 +225,42 @@ export function PlayerDetailDrawer({
                   </span>
                 ) : null}
                 {ycRisk.level ? (
-                  <span
-                    title={ycRisk.tooltip}
-                    className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${
-                      ycRisk.level === 'ban_imminent'
-                        ? 'border-amber-500/55 bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                        : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    }`}
-                  >
-                    {ycRisk.label}
-                  </span>
+                  <Tooltip content={ycRisk.tooltip}>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                        ycRisk.level === 'ban_imminent'
+                          ? 'border-amber-500/55 bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                          : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {ycRisk.label}
+                    </span>
+                  </Tooltip>
                 ) : null}
                 {momentum.direction !== 'neutral' ? (
-                  <span
-                    title={momentum.tooltip}
-                    className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9px] font-bold ${
-                      momentum.direction === 'rising_fast'
-                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                    }`}
-                  >
-                    {momentum.direction === 'rising_fast' ? (
-                      <TrendingUp className="h-2.5 w-2.5" />
-                    ) : (
-                      <TrendingDown className="h-2.5 w-2.5" />
-                    )}
-                    {momentum.label}
-                  </span>
+                  <Tooltip content={momentum.tooltip}>
+                    <span
+                      className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                        momentum.direction === 'rising_fast'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {momentum.direction === 'rising_fast' ? (
+                        <TrendingUp className="h-2.5 w-2.5" />
+                      ) : (
+                        <TrendingDown className="h-2.5 w-2.5" />
+                      )}
+                      {momentum.label}
+                    </span>
+                  </Tooltip>
                 ) : null}
                 {dcStandout ? (
-                  <span
-                    title={`DefCon standout (${defcon90.toFixed(1)}/90)`}
-                    className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:text-sky-300"
-                  >
-                    DefCon Watch
-                  </span>
+                  <Tooltip content={`DefCon standout (${defcon90.toFixed(1)}/90)`}>
+                    <span className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:text-sky-300">
+                      DefCon Watch
+                    </span>
+                  </Tooltip>
                 ) : null}
               </div>
             </div>
@@ -518,10 +521,34 @@ export function PlayerDetailDrawer({
                 { label: 'xG', value: xg.toFixed(2) },
                 { label: 'xA', value: xa.toFixed(2) },
                 { label: 'xGI', value: xgi.toFixed(2) },
-                { label: 'xGI / 90', value: xgi90.toFixed(2) },
+                {
+                  label: 'xGI / 90',
+                  value: per90Qualified ? xgi90.toFixed(2) : '—',
+                  tone: per90Qualified ? '' : 'text-[var(--text-muted)]',
+                  title:
+                    !per90Qualified && element.minutes > 0
+                      ? `Low sample (${element.minutes} season mins, ${xgi90.toFixed(2)} raw/90)`
+                      : undefined,
+                },
                 { label: 'xGC', value: xgc.toFixed(2) },
-                { label: 'DefCon / 90', value: defcon90.toFixed(1) },
-                { label: 'BPS / 90', value: bps90.toFixed(1) },
+                {
+                  label: 'DefCon / 90',
+                  value: per90Qualified ? defcon90.toFixed(1) : '—',
+                  tone: per90Qualified ? '' : 'text-[var(--text-muted)]',
+                  title:
+                    !per90Qualified && element.minutes > 0
+                      ? `Low sample (${element.minutes} season mins, ${defcon90.toFixed(1)} raw/90)`
+                      : undefined,
+                },
+                {
+                  label: 'BPS / 90',
+                  value: per90Qualified ? bps90.toFixed(1) : '—',
+                  tone: per90Qualified ? '' : 'text-[var(--text-muted)]',
+                  title:
+                    !per90Qualified && element.minutes > 0
+                      ? `Low sample (${element.minutes} season mins, ${bps90.toFixed(1)} raw/90)`
+                      : undefined,
+                },
                 {
                   label: 'G − xG',
                   value: `${gDelta >= 0 ? '+' : ''}${gDelta.toFixed(2)}`,
@@ -559,22 +586,30 @@ export function PlayerDetailDrawer({
                       },
                     ]
                   : []),
-              ].map((stat) => (
-                <div
-                  key={stat.label}
-                  title={'title' in stat ? stat.title : undefined}
-                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1.5"
-                >
-                  <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
-                    {stat.label}
-                  </div>
+              ].map((stat) => {
+                const card = (
                   <div
-                    className={`mt-0.5 font-mono text-xs font-bold tabular-nums text-[var(--text-primary)] ${stat.tone ?? ''}`}
+                    key={stat.label}
+                    className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1.5"
                   >
-                    {stat.value}
+                    <div className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
+                      {stat.label}
+                    </div>
+                    <div
+                      className={`mt-0.5 font-mono text-xs font-bold tabular-nums text-[var(--text-primary)] ${stat.tone ?? ''}`}
+                    >
+                      {stat.value}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+                return 'title' in stat && stat.title ? (
+                  <Tooltip key={stat.label} content={stat.title}>
+                    {card}
+                  </Tooltip>
+                ) : (
+                  card
+                );
+              })}
             </div>
           </div>
 
@@ -586,24 +621,24 @@ export function PlayerDetailDrawer({
               </h3>
               <div className="flex flex-wrap items-center gap-1">
                 {activeBr?.promotedPenaltyTaker ? (
-                  <span
-                    className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300"
-                    title={`GW${displayGw}: Listed #1 penalty taker is unavailable or reduced — inherits backup penalty duty.`}
-                  >
-                    Promoted Pen Taker
-                  </span>
+                  <Tooltip content={`GW${displayGw}: Listed #1 penalty taker is unavailable or reduced — inherits backup penalty duty.`}>
+                    <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-700 dark:text-amber-300">
+                      Promoted Pen Taker
+                    </span>
+                  </Tooltip>
                 ) : null}
                 {activeShareDeltaPct !== null ? (
-                  <span
-                    className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums ${
-                      activeShareDeltaPct > 0
-                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                    }`}
-                    title={`GW${displayGw}: Team-λ active attacking share renormalization from unavailable or overridden teammates.`}
-                  >
-                    {activeShareDeltaPct > 0 ? `+${activeShareDeltaPct}%` : `${activeShareDeltaPct}%`} xG Share
-                  </span>
+                  <Tooltip content={`GW${displayGw}: Team-λ active attacking share renormalization from unavailable or overridden teammates.`}>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums ${
+                        activeShareDeltaPct > 0
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {activeShareDeltaPct > 0 ? `+${activeShareDeltaPct}%` : `${activeShareDeltaPct}%`} xG Share
+                    </span>
+                  </Tooltip>
                 ) : null}
               </div>
             </div>
@@ -646,12 +681,11 @@ export function PlayerDetailDrawer({
                           <span className="inline-flex items-center gap-1">
                             GW{gw}
                             {isOddsBlended ? (
-                              <span
-                                className="rounded bg-indigo-500/18 px-1 py-0.5 font-sans text-[8px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300"
-                                title="Blended with Dixon-Coles bookmaker implied goals & clean sheets"
-                              >
-                                Odds
-                              </span>
+                              <Tooltip content="Blended with Dixon-Coles bookmaker implied goals & clean sheets">
+                                <span className="rounded bg-indigo-500/18 px-1 py-0.5 font-sans text-[8px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                                  Odds
+                                </span>
+                              </Tooltip>
                             ) : null}
                           </span>
                         </td>

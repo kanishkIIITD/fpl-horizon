@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Toaster, toast as sonnerToast } from 'sonner';
 import {
   Activity,
   AlertCircle,
@@ -46,6 +47,8 @@ import { PlayerCompareModal } from '@/components/PlayerCompareModal';
 import { LiveMatchdayView } from '@/components/LiveMatchdayView';
 import { SeasonReviewView } from '@/components/SeasonReviewView';
 import { MiniLeagueView } from '@/components/MiniLeagueView';
+import { CommandPalette } from '@/components/CommandPalette';
+import { TooltipProvider } from '@/components/ui/Tooltip';
 import {
   PlayerDetailDrawer,
   type DrawerOwnedContext,
@@ -71,6 +74,7 @@ export function PlannerApp() {
   const [marketDrawerOpen, setMarketDrawerOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [modelInfoOpen, setModelInfoOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [comparePlayerIds, setComparePlayerIds] = useState<number[]>([]);
   const [playerCompareOpen, setPlayerCompareOpen] = useState(false);
   const [swapSourcePlayerId, setSwapSourcePlayerId] = useState<number | null>(null);
@@ -81,18 +85,17 @@ export function PlannerApp() {
     query: string;
     clubId: number | 'all';
     nonce: number;
+    fromTicker?: boolean;
   }>({
     query: '',
     clubId: 'all',
     nonce: 0,
+    fromTicker: false,
   });
   const [heroInput, setHeroInput] = useState('');
-  const [toast, setToast] = useState<{
-    msg: string;
-    kind: 'ok' | 'err';
-    canUndo?: boolean;
-  } | null>(null);
+  const undoRef = useRef<() => void>(() => {});
 
+  const theme = usePlannerStore((s) => s.theme);
   const hasHydrated = usePlannerStore((s) => s.hasHydrated);
   const plans = usePlannerStore((s) => s.plans);
   const activePlanId = usePlannerStore((s) => s.activePlanId);
@@ -139,11 +142,48 @@ export function PlannerApp() {
   const setMinutesOverride = usePlannerStore((s) => s.setMinutesOverride);
   const setOptimizerPrefs = usePlannerStore((s) => s.setOptimizerPrefs);
   const applyOptimizerOption = usePlannerStore((s) => s.applyOptimizerOption);
+  const toggleTheme = usePlannerStore((s) => s.toggleTheme);
   const undoLastMutation = usePlannerStore((s) => s.undoLastMutation);
 
   const showToast = useCallback(
     (msg: string, kind: 'ok' | 'err', canUndo = false) => {
-      setToast({ msg, kind, canUndo });
+      sonnerToast.custom(
+        (id) => (
+          <div
+            role="status"
+            className={[
+              'pointer-events-none flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-2xl',
+              kind === 'ok'
+                ? 'border-emerald-500/40 bg-[var(--bg-elevated)] text-emerald-700 dark:text-emerald-300'
+                : 'border-rose-500/40 bg-[var(--bg-elevated)] text-rose-700 dark:text-rose-300',
+            ].join(' ')}
+          >
+            {kind === 'ok' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span className="truncate">{msg}</span>
+            {canUndo ? (
+              <button
+                type="button"
+                onClick={() => {
+                  sonnerToast.dismiss(id);
+                  undoRef.current();
+                }}
+                className="pointer-events-auto ml-1 shrink-0 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                title="Undo (Ctrl+Z)"
+              >
+                Undo
+              </button>
+            ) : null}
+          </div>
+        ),
+        {
+          id: 'fh-status-toast',
+          duration: canUndo ? 5000 : 4000,
+        }
+      );
     },
     []
   );
@@ -157,10 +197,19 @@ export function PlannerApp() {
   }, [undoLastMutation, showToast]);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.canUndo ? 5000 : 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
+    undoRef.current = handleUndo;
+  }, [handleUndo]);
+
+  // Global Cmd+K / Ctrl+K command palette shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      setCommandPaletteOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Global Ctrl+Z / Cmd+Z undo shortcut when not typing in an input
   useEffect(() => {
@@ -352,6 +401,7 @@ export function PlannerApp() {
       overridesOpen ||
       compareOpen ||
       modelInfoOpen ||
+      commandPaletteOpen ||
       playerCompareOpen ||
       marketDrawerOpen
     ) {
@@ -386,6 +436,7 @@ export function PlannerApp() {
     overridesOpen,
     compareOpen,
     modelInfoOpen,
+    commandPaletteOpen,
     playerCompareOpen,
     marketDrawerOpen,
     currentGwData?.gw,
@@ -444,14 +495,46 @@ export function PlannerApp() {
     [prefs.minutesOverrides]
   );
 
+  const hasLiveMatchInPlay = useMemo(() => {
+    if (!bootstrap || !fixturesData) return false;
+    return fixturesData.fixtures.some(
+      (f) =>
+        f.event === bootstrap.currentGw &&
+        Boolean(f.started) &&
+        !f.finished &&
+        !f.finished_provisional
+    );
+  }, [bootstrap, fixturesData]);
+
+  const handleFocusTeamInput = useCallback(() => {
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="FPL Team ID or URL"], input[aria-label="Enter FPL Team ID"]'
+    );
+    input?.focus();
+    input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
   // Contextual sidebar: docked ONLY on Pitch & List views
   const showDockedSidebar = mainView === 'pitch' || mainView === 'list';
+
+  const clearTickerClubSeed = useCallback(() => {
+    setMarketSeed((s) =>
+      s.fromTicker && s.clubId !== 'all'
+        ? { query: '', clubId: 'all', nonce: s.nonce + 1, fromTicker: false }
+        : s
+    );
+  }, []);
 
   const handleTargetPlayer = useCallback(
     (playerName: string) => {
       cancelTransferOut();
       setRightTab('market');
-      setMarketSeed((s) => ({ query: playerName, clubId: 'all', nonce: s.nonce + 1 }));
+      setMarketSeed((s) => ({
+        query: playerName,
+        clubId: 'all',
+        nonce: s.nonce + 1,
+        fromTicker: false,
+      }));
       if (!showDockedSidebar) {
         setMarketDrawerOpen(true);
       }
@@ -463,7 +546,12 @@ export function PlannerApp() {
     (teamId: number) => {
       cancelTransferOut();
       setRightTab('market');
-      setMarketSeed((s) => ({ query: '', clubId: teamId, nonce: s.nonce + 1 }));
+      setMarketSeed((s) => ({
+        query: '',
+        clubId: teamId,
+        nonce: s.nonce + 1,
+        fromTicker: true,
+      }));
       if (!showDockedSidebar) {
         setMarketDrawerOpen(true);
       }
@@ -480,8 +568,14 @@ export function PlannerApp() {
         if (!res.ok) throw new Error(body.error || `Failed to load Team ID ${entryId}`);
         const payload = body as HydratedManagerPayload;
         setMarketDrawerOpen(false);
+        setPlayerCompareOpen(false);
+        setComparePlayerIds((prev) =>
+          bootstrap
+            ? prev.filter((id) => bootstrap.elements.some((e) => e.id === id))
+            : []
+        );
         setSwapSourcePlayerId(null);
-        setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1 }));
+        setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1, fromTicker: false }));
         loadBaselineAsPlan(payload);
         showToast(`Loaded ${payload.teamName} (${payload.freeTransfers} FT reconstructed).`, 'ok');
       } catch (err) {
@@ -490,7 +584,7 @@ export function PlannerApp() {
         setLoadingEntry(false);
       }
     },
-    [loadBaselineAsPlan, showToast]
+    [bootstrap, loadBaselineAsPlan, showToast]
   );
 
   const handleLoadDemo = useCallback(() => {
@@ -498,9 +592,12 @@ export function PlannerApp() {
       showToast('Live player data is still loading.', 'err');
       return;
     }
+    const validIds = new Set(bootstrap.elements.map((e) => e.id));
     setMarketDrawerOpen(false);
+    setPlayerCompareOpen(false);
+    setComparePlayerIds((prev) => prev.filter((id) => validIds.has(id)));
     setSwapSourcePlayerId(null);
-    setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1 }));
+    setMarketSeed((s) => ({ query: '', clubId: 'all', nonce: s.nonce + 1, fromTicker: false }));
     loadBaselineAsPlan(buildDemoBaseline(bootstrap), 'Demo Template XI');
     showToast('Loaded live £100.0m Demo Template XI.', 'ok');
   }, [bootstrap, loadBaselineAsPlan, showToast]);
@@ -825,6 +922,7 @@ export function PlannerApp() {
               const inName = elementsById.get(inId)?.web_name ?? '';
               addTransfer(currentGwData.gw, outId, inId);
               setMarketDrawerOpen(false);
+              clearTickerClubSeed();
               showToast(`${outName} → ${inName}`, 'ok', true);
             }}
             onToggleWatchlist={toggleWatchlist}
@@ -835,7 +933,16 @@ export function PlannerApp() {
   ) : null;
 
   return (
+    <TooltipProvider>
     <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <Toaster
+        position="top-right"
+        offset={68}
+        theme={theme}
+        visibleToasts={3}
+        toastOptions={{ unstyled: true }}
+      />
+
       {/* Layer 1 — Slim Top App Bar */}
       <Header
         activePlan={activePlan}
@@ -853,37 +960,9 @@ export function PlannerApp() {
         onComparePlans={() => setCompareOpen(true)}
         onCopySummary={handleCopySummary}
         onOpenModelInfo={() => setModelInfoOpen(true)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onFeedback={showToast}
       />
-
-      {toast ? (
-        <div
-          role="status"
-          className={[
-            'pointer-events-none fixed top-16 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-2xl',
-            toast.kind === 'ok'
-              ? 'border-emerald-500/40 bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/40 bg-[var(--bg-surface)] text-rose-700 dark:text-rose-300',
-          ].join(' ')}
-        >
-          {toast.kind === 'ok' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-          ) : (
-            <AlertCircle className="h-4 w-4 shrink-0" />
-          )}
-          <span className="truncate">{toast.msg}</span>
-          {toast.canUndo && undoSnapshot ? (
-            <button
-              type="button"
-              onClick={handleUndo}
-              className="pointer-events-auto ml-1 shrink-0 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
-              title="Undo (Ctrl+Z)"
-            >
-              Undo
-            </button>
-          ) : null}
-        </div>
-      ) : null}
 
       {!activePlan || !currentGwData ? (
         <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-4 py-16">
@@ -970,7 +1049,9 @@ export function PlannerApp() {
             mainView={mainView}
             hasOverrides={hasOverrides}
             autoPicking={autoPicking}
+            hasLiveMatchInPlay={hasLiveMatchInPlay}
             onSelectView={(v) => {
+              if (v !== 'ticker') clearTickerClubSeed();
               setMainView(v);
               setMobileTab(
                 v === 'ticker'
@@ -1130,7 +1211,8 @@ export function PlannerApp() {
                     marketDrawerOpen ||
                     compareOpen ||
                     playerCompareOpen ||
-                    modelInfoOpen
+                    modelInfoOpen ||
+                    commandPaletteOpen
                   }
                   onInspectPlayer={setInspectPlayerId}
                   onSwapPlayers={(a, b) => {
@@ -1211,6 +1293,8 @@ export function PlannerApp() {
                   teamsById={teamsById}
                   fixtures={fixturesData.fixtures}
                   onInspectPlayer={setInspectPlayerId}
+                  onFocusImport={handleFocusTeamInput}
+                  onLoadDemo={handleLoadDemo}
                 />
               ) : mainView === 'review' ? (
                 <SeasonReviewView
@@ -1220,6 +1304,7 @@ export function PlannerApp() {
                   fixtures={fixturesData.fixtures}
                   elementsById={elementsById}
                   onInspectPlayer={setInspectPlayerId}
+                  onFocusImport={handleFocusTeamInput}
                 />
               ) : mainView === 'leagues' ? (
                 <MiniLeagueView
@@ -1230,6 +1315,8 @@ export function PlannerApp() {
                   teamsById={teamsById}
                   fixtures={fixturesData.fixtures}
                   onInspectPlayer={setInspectPlayerId}
+                  onFocusImport={handleFocusTeamInput}
+                  onRefreshLiveSquad={() => handleLoadTeamId(activePlan.entryId)}
                 />
               ) : (
                 <OptimizerView
@@ -1279,7 +1366,10 @@ export function PlannerApp() {
           {marketDrawerOpen && !showDockedSidebar ? (
             <div
               className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
-              onClick={() => setMarketDrawerOpen(false)}
+              onClick={() => {
+                setMarketDrawerOpen(false);
+                clearTickerClubSeed();
+              }}
             >
               <div
                 className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-2xl"
@@ -1291,7 +1381,10 @@ export function PlannerApp() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setMarketDrawerOpen(false)}
+                    onClick={() => {
+                      setMarketDrawerOpen(false);
+                      clearTickerClubSeed();
+                    }}
                     className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                   >
                     <X className="h-4 w-4" />
@@ -1389,6 +1482,50 @@ export function PlannerApp() {
           />
         </>
       )}
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        hasActivePlan={Boolean(activePlan && currentGwData)}
+        planCount={plans.length}
+        compareCount={comparePlayerIds.length}
+        theme={theme}
+        activeGw={currentGwData?.gw ?? bootstrap.nextGw}
+        elements={bootstrap.elements}
+        teamsById={teamsById}
+        playerXPts={horizonProjections.playerXPts}
+        onClose={() => setCommandPaletteOpen(false)}
+        onSelectView={(v) => {
+          if (v !== 'ticker') clearTickerClubSeed();
+          setMainView(v);
+          setMobileTab(
+            v === 'ticker'
+              ? 'fixtures'
+              : v === 'captaincy'
+                ? 'captaincy'
+                : v === 'template'
+                  ? 'template'
+                  : v === 'optimizer'
+                    ? 'optimizer'
+                    : v === 'live'
+                      ? 'live'
+                      : v === 'review'
+                        ? 'review'
+                        : v === 'leagues'
+                          ? 'leagues'
+                          : 'squad'
+          );
+        }}
+        onInspectPlayer={setInspectPlayerId}
+        onAutoPickXi={handleAutoPickXi}
+        onComparePlans={() => setCompareOpen(true)}
+        onOpenPlayerCompare={() => setPlayerCompareOpen(true)}
+        onCopySummary={handleCopySummary}
+        onOpenModelInfo={() => setModelInfoOpen(true)}
+        onOpenOverrides={() => setOverridesOpen(true)}
+        onToggleTheme={toggleTheme}
+        onLoadDemo={handleLoadDemo}
+      />
     </div>
+    </TooltipProvider>
   );
 }

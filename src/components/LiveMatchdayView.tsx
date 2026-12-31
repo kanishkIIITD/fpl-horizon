@@ -19,6 +19,7 @@ import {
   computeProvisionalBonus,
 } from '@/engine/liveMatchday';
 import { ClubCrestImg } from '@/components/FplAssets';
+import { Tooltip } from '@/components/ui/Tooltip';
 import type {
   BaselineState,
   FplElement,
@@ -37,6 +38,8 @@ interface LiveMatchdayViewProps {
   teamsById: Map<number, FplTeam>;
   fixtures: FplFixture[];
   onInspectPlayer: (id: number) => void;
+  onFocusImport?: () => void;
+  onLoadDemo?: () => void;
 }
 
 const TIER_OPTIONS: Array<{ id: TemplateTier; label: string }> = [
@@ -54,6 +57,8 @@ export function LiveMatchdayView({
   teamsById,
   fixtures,
   onInspectPlayer,
+  onFocusImport,
+  onLoadDemo,
 }: LiveMatchdayViewProps) {
   const [livePayload, setLivePayload] = useState<LiveGwPayload | null>(null);
   const [loadingLive, setLoadingLive] = useState(true);
@@ -343,15 +348,47 @@ export function LiveMatchdayView({
       ) : null}
 
       {!isRealSquad ? (
-        <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/70 px-4 py-3 text-xs text-[var(--text-secondary)]">
-          Import your live FPL Team ID above to track your exact GW{currentGw} live score, auto-subs, and rooting guide. Fixture scores, provisional bonus, and Safety Score are shown below.
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/70 px-4 py-3 text-xs text-[var(--text-secondary)]">
+          <span>
+            Import your live FPL Team ID to track your exact GW{currentGw} live score, auto-subs, and rooting guide. Fixture scores, provisional bonus, and Safety Score are shown below.
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            {onFocusImport ? (
+              <button
+                type="button"
+                onClick={onFocusImport}
+                className="inline-flex h-7 items-center rounded-lg bg-emerald-600 px-3 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+              >
+                Import Team ID
+              </button>
+            ) : null}
+            {!baseline && onLoadDemo ? (
+              <button
+                type="button"
+                onClick={onLoadDemo}
+                className="inline-flex h-7 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                Load Demo XI
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
       {loadingLive && !livePayload ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-xs text-[var(--text-muted)]">
-          <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
-          Loading GW {currentGw} live stats…
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-start">
+          <div className="surface-card space-y-2 rounded-xl p-4">
+            <div className="h-4 w-48 animate-pulse rounded bg-[var(--bg-subtle)]" />
+            {Array.from({ length: 8 }, (_, i) => (
+              <div key={i} className="h-7 w-full animate-pulse rounded bg-[var(--bg-subtle)]/80" />
+            ))}
+          </div>
+          <div className="surface-card space-y-2 rounded-xl p-4">
+            <div className="h-4 w-40 animate-pulse rounded bg-[var(--bg-subtle)]" />
+            {Array.from({ length: 5 }, (_, i) => (
+              <div key={i} className="h-12 w-full animate-pulse rounded bg-[var(--bg-subtle)]/80" />
+            ))}
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-start">
@@ -463,12 +500,11 @@ export function LiveMatchdayView({
                                   </span>
                                 ) : null}
                                 {row.defConHit ? (
-                                  <span
-                                    className="rounded border border-sky-500/40 bg-sky-500/12 px-1 py-0.5 text-[8px] font-bold text-sky-700 dark:text-sky-300"
-                                    title={`DefCon hit: ${row.defCon}`}
-                                  >
-                                    DC
-                                  </span>
+                                  <Tooltip content={`DefCon hit: ${row.defCon}`}>
+                                    <span className="rounded border border-sky-500/40 bg-sky-500/12 px-1 py-0.5 text-[8px] font-bold text-sky-700 dark:text-sky-300">
+                                      DC
+                                    </span>
+                                  </Tooltip>
                                 ) : null}
                               </button>
                             </td>
@@ -495,12 +531,11 @@ export function LiveMatchdayView({
                                 {row.livePts * (row.multiplier > 0 ? row.multiplier : 1)}
                               </span>
                               {row.provisionalBonus > 0 ? (
-                                <span
-                                  className="ml-1 text-[9.5px] font-semibold text-amber-600 dark:text-amber-400"
-                                  title="Includes provisional BPS bonus"
-                                >
-                                  (+{row.provisionalBonus * (row.multiplier > 0 ? row.multiplier : 1)})
-                                </span>
+                                <Tooltip content="Includes provisional BPS bonus">
+                                  <span className="ml-1 text-[9.5px] font-semibold text-amber-600 dark:text-amber-400">
+                                    (+{row.provisionalBonus * (row.multiplier > 0 ? row.multiplier : 1)})
+                                  </span>
+                                </Tooltip>
                               ) : null}
                             </td>
                             <td className="px-2 py-1.5 text-right font-mono text-[10.5px] text-[var(--text-secondary)]">
