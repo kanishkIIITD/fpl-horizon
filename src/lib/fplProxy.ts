@@ -26,7 +26,21 @@ import type {
   RivalSnapshotPayload,
 } from '@/types/fpl';
 
-const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
+export const DIRECT_FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
+
+export function getFplRelayConfig(): {
+  baseUrl: string;
+  isRelay: boolean;
+  secret: string | undefined;
+} {
+  const rawBase = process.env.FPL_PROXY_BASE_URL?.trim().replace(/\/+$/, '');
+  const baseUrl = rawBase || DIRECT_FPL_BASE_URL;
+  const isRelay = baseUrl !== DIRECT_FPL_BASE_URL;
+  const secret = isRelay
+    ? process.env.FPL_PROXY_SECRET?.trim() || undefined
+    : undefined;
+  return { baseUrl, isRelay, secret };
+}
 const REQUEST_TIMEOUT_MS = 10_000;
 const BOOTSTRAP_TIMEOUT_MS = 12_000;
 const PRIMARY_USER_AGENT =
@@ -86,40 +100,41 @@ function buildAllowedUrl(
     | { kind: 'live'; gw: number }
     | { kind: 'league'; leagueId: number; page: number }
 ): string {
+  const { baseUrl } = getFplRelayConfig();
   switch (target.kind) {
     case 'bootstrap':
-      return `${FPL_BASE_URL}/bootstrap-static/`;
+      return `${baseUrl}/bootstrap-static/`;
     case 'fixtures':
-      return `${FPL_BASE_URL}/fixtures/`;
+      return `${baseUrl}/fixtures/`;
     case 'live':
       assertPositiveInt(target.gw, 'Gameweek');
       if (target.gw > 38) {
         throw new FplUpstreamError(400, 'Invalid Gameweek (must be 1–38).');
       }
-      return `${FPL_BASE_URL}/event/${target.gw}/live/`;
+      return `${baseUrl}/event/${target.gw}/live/`;
     case 'league':
       assertPositiveInt(target.leagueId, 'League ID');
       assertPositiveInt(target.page, 'Page');
       if (target.page > 10) {
         throw new FplUpstreamError(400, 'Invalid page (must be 1–10).');
       }
-      return `${FPL_BASE_URL}/leagues-classic/${target.leagueId}/standings/?page_standings=${target.page}`;
+      return `${baseUrl}/leagues-classic/${target.leagueId}/standings/?page_standings=${target.page}`;
     case 'entry':
       assertPositiveInt(target.entryId, 'Team ID');
-      return `${FPL_BASE_URL}/entry/${target.entryId}/`;
+      return `${baseUrl}/entry/${target.entryId}/`;
     case 'history':
       assertPositiveInt(target.entryId, 'Team ID');
-      return `${FPL_BASE_URL}/entry/${target.entryId}/history/`;
+      return `${baseUrl}/entry/${target.entryId}/history/`;
     case 'transfers':
       assertPositiveInt(target.entryId, 'Team ID');
-      return `${FPL_BASE_URL}/entry/${target.entryId}/transfers/`;
+      return `${baseUrl}/entry/${target.entryId}/transfers/`;
     case 'picks':
       assertPositiveInt(target.entryId, 'Team ID');
       assertPositiveInt(target.gw, 'Gameweek');
       if (target.gw > 38) {
         throw new FplUpstreamError(400, 'Invalid Gameweek (must be 1–38).');
       }
-      return `${FPL_BASE_URL}/entry/${target.entryId}/event/${target.gw}/picks/`;
+      return `${baseUrl}/entry/${target.entryId}/event/${target.gw}/picks/`;
   }
 }
 
@@ -167,18 +182,33 @@ async function fetchJsonWithTimeout<T>(
   options?: { revalidateSeconds?: number; timeoutMs?: number }
 ): Promise<T> {
   const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const { baseUrl, isRelay, secret } = getFplRelayConfig();
+  const isRelayTarget = isRelay && url.startsWith(baseUrl);
+  const directUrl = isRelayTarget
+    ? `${DIRECT_FPL_BASE_URL}${url.slice(baseUrl.length)}`
+    : url;
+
+  let activeUrl = url;
+  let useRelaySecret = isRelayTarget && Boolean(secret);
+  let fellBackToDirect = false;
+
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const userAgent = attempt === 0 ? PRIMARY_USER_AGENT : FALLBACK_USER_AGENT;
 
     try {
+      const headers: Record<string, string> = {
+        'User-Agent': userAgent,
+        Accept: 'application/json',
+        'Accept-Language': 'en-GB,en;q=0.9',
+      };
+      if (useRelaySecret && secret) {
+        headers['x-proxy-secret'] = secret;
+      }
+
       const fetchInit: RequestInit & { next?: { revalidate: number } } = {
-        headers: {
-          'User-Agent': userAgent,
-          Accept: 'application/json',
-          'Accept-Language': 'en-GB,en;q=0.9',
-        },
+        headers,
         signal: controller.signal,
       };
       if (options?.revalidateSeconds !== undefined) {
@@ -187,7 +217,20 @@ async function fetchJsonWithTimeout<T>(
         fetchInit.cache = 'no-store';
       }
 
-      const res = await fetch(url, fetchInit);
+      const res = await fetch(activeUrl, fetchInit);
+
+      // Graceful relay quota / outage fallback: retry once directly against official FPL API
+      if (
+        isRelayTarget &&
+        !fellBackToDirect &&
+        attempt === 0 &&
+        (res.status === 429 || res.status >= 500)
+      ) {
+        activeUrl = directUrl;
+        useRelaySecret = false;
+        fellBackToDirect = true;
+        continue;
+      }
 
       if ((res.status === 403 || res.status === 429) && attempt === 0) {
         await sleep(RETRY_DELAY_MS);
@@ -219,6 +262,13 @@ async function fetchJsonWithTimeout<T>(
       return (await res.json()) as T;
     } catch (err) {
       if (err instanceof FplUpstreamError) throw err;
+      // Network/timeout failure on relay -> retry once directly against official FPL API
+      if (isRelayTarget && !fellBackToDirect && attempt === 0) {
+        activeUrl = directUrl;
+        useRelaySecret = false;
+        fellBackToDirect = true;
+        continue;
+      }
       if (err instanceof Error && err.name === 'AbortError') {
         throw new FplUpstreamError(
           504,

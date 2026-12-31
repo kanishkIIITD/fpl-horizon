@@ -1,7 +1,12 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FplUpstreamError, getBootstrapData } from '@/lib/fplProxy';
+import {
+  DIRECT_FPL_BASE_URL,
+  FplUpstreamError,
+  getBootstrapData,
+  getFplRelayConfig,
+} from '@/lib/fplProxy';
 import type {
   FplPicksResponse,
   TemplatePlayerStat,
@@ -9,7 +14,6 @@ import type {
   TemplateTier,
 } from '@/types/fpl';
 
-const FPL_BASE_URL = 'https://fantasy.premierleague.com/api';
 const PRIMARY_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FALLBACK_USER_AGENT = 'FPLHorizon/2.0';
@@ -193,19 +197,49 @@ async function fetchWithRetry<T>(
   onRateLimit: () => void
 ): Promise<FetchResult<T>> {
   let rateLimited = false;
+  const { baseUrl, isRelay, secret } = getFplRelayConfig();
+  const isRelayTarget = isRelay && url.startsWith(baseUrl);
+  const directUrl = isRelayTarget
+    ? `${DIRECT_FPL_BASE_URL}${url.slice(baseUrl.length)}`
+    : url;
+
+  let activeUrl = url;
+  let useRelaySecret = isRelayTarget && Boolean(secret);
+  let fellBackToDirect = false;
+
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const res = await fetch(url, {
-        headers: {
-          'User-Agent': attempt === 0 ? PRIMARY_USER_AGENT : FALLBACK_USER_AGENT,
-          Accept: 'application/json',
-          'Accept-Language': 'en-GB,en;q=0.9',
-        },
+      const headers: Record<string, string> = {
+        'User-Agent': attempt === 0 ? PRIMARY_USER_AGENT : FALLBACK_USER_AGENT,
+        Accept: 'application/json',
+        'Accept-Language': 'en-GB,en;q=0.9',
+      };
+      if (useRelaySecret && secret) {
+        headers['x-proxy-secret'] = secret;
+      }
+
+      const res = await fetch(activeUrl, {
+        headers,
         signal: controller.signal,
         cache: 'no-store',
       });
+      if (
+        isRelayTarget &&
+        !fellBackToDirect &&
+        attempt === 0 &&
+        (res.status === 429 || res.status >= 500)
+      ) {
+        if (res.status === 429) {
+          rateLimited = true;
+          onRateLimit();
+        }
+        activeUrl = directUrl;
+        useRelaySecret = false;
+        fellBackToDirect = true;
+        continue;
+      }
       if (res.status === 403 || res.status === 429) {
         if (res.status === 429) {
           rateLimited = true;
@@ -222,6 +256,12 @@ async function fetchWithRetry<T>(
       }
       return { data: (await res.json()) as T, rateLimited };
     } catch {
+      if (isRelayTarget && !fellBackToDirect && attempt === 0) {
+        activeUrl = directUrl;
+        useRelaySecret = false;
+        fellBackToDirect = true;
+        continue;
+      }
       if (attempt === 0) {
         await sleep(300);
         continue;
@@ -395,12 +435,14 @@ export async function getTemplateSnapshot(
     const seenIds = new Set<number>();
     const pageBatchSize = 4;
 
+    const { baseUrl } = getFplRelayConfig();
+
     for (let i = 0; i < pages.length; i += pageBatchSize) {
       const batch = pages.slice(i, i + pageBatchSize);
       const batchResults = await Promise.all(
         batch.map((page) =>
           fetchWithRetry<LeagueStandingsResponse>(
-            `${FPL_BASE_URL}/leagues-classic/314/standings/?page_standings=${page}`,
+            `${baseUrl}/leagues-classic/314/standings/?page_standings=${page}`,
             () => {
               rateLimitedCount += 1;
             }
@@ -434,7 +476,7 @@ export async function getTemplateSnapshot(
       MAX_CONCURRENCY,
       (entryId) =>
         fetchWithRetry<FplPicksResponse>(
-          `${FPL_BASE_URL}/entry/${entryId}/event/${gw}/picks/`,
+          `${baseUrl}/entry/${entryId}/event/${gw}/picks/`,
           () => {
             rateLimitedCount += 1;
           }
