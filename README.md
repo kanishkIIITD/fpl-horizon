@@ -7,6 +7,16 @@ A 7-day-a-week **Fantasy Premier League (2026/27)** quantitative planner, Live M
 
 No login, database, or Vercel environment variables required — import any manager's live FPL squad by Team ID (or paste a full `fantasy.premierleague.com` entry URL), or load a live £100.0m Demo Template XI. Plans, watchlists, manual overrides, finished-GW review bundles, and theme preferences persist locally in `localStorage` with JSON import/export and 1-click summary copying.
 
+![FPL Horizon — Pitch Planner & Odds-Blended Transfer Market](docs/screenshots/01-pitch-planner.png)
+
+| 5-GW MILP Transfer Optimizer | Season & GW Decision Audit |
+| :---: | :---: |
+| ![5-GW MILP Transfer Path](docs/screenshots/02-optimizer-path.png) | ![Season & GW Review](docs/screenshots/03-season-review.png) |
+
+| Mini-League Spy & Rival Compare | `⌘K` Command Palette |
+| :---: | :---: |
+| ![Mini-League Spy](docs/screenshots/04-mini-league-spy.png) | ![Command Palette](docs/screenshots/05-command-palette.png) |
+
 ## Core Capabilities
 
 ### 1. Calibrated Projections & HiGHS MILP Planner
@@ -22,7 +32,7 @@ No login, database, or Vercel environment variables required — import any mana
 - Pre-hit Active EO **Safety Score** (Top 1K / 10K / 100K / Overall), Stars & Killers rank-swing breakdown, and per-fixture rooting directives (e.g., CS swing points vs. field).
 
 ### 3. Season & GW Review (`Review` Tab)
-- Native responsive SVG **Overall Rank Curve** (inverted Y-axis, arrow markers, chip badges, dynamic collision-free hover tooltips) and **GW Points vs. Overall Avg / Realized xPts** bar chart (with chip badges, headroom padding, and toggleable dashed `xPts` line).
+- Interactive **Recharts** (`AreaChart` + `ComposedChart`) **Overall Rank Curve** (inverted Y-axis, arrow markers, chip badges, dynamic collision-free hover tooltips) and **GW Points vs. Overall Avg / Realized xPts** bar chart (with chip badges, headroom padding, and toggleable dashed `xPts` line).
 - **Decision Audit KPIs:** 1-GW & 3-GW Transfer ROI (WC/FH excluded), Hit Payback, Captaincy Efficiency & missed pts, Bench Points Left Behind (auto-subs & BB excluded), and Realized Luck Delta (`computeRealizedPlayerXPts`).
 - **WAF-Safe Chunked Sync:** Loads finished GWs sequentially in chunks of 6 via `/api/fpl/review/[id]`, caches completed GWs in `localStorage` (`fpl-horizon-review-v1:{entryId}`) for `0` refetches on reload, and surfaces partial `failedGws` retry banners cleanly.
 
@@ -72,10 +82,10 @@ Both snapshot workflows share `concurrency: fpl-horizon-data-commit` (`cancel-in
 ## Tech Stack
 
 - **Framework:** Next.js 16 (App Router, Turbopack), React 19, TypeScript (`strict`)
-- **Styling:** Tailwind CSS v4, `Plus Jakarta Sans` & `JetBrains Mono`, `lucide-react`
+- **Styling:** Tailwind CSS v4, `Plus Jakarta Sans` & `JetBrains Mono`, `lucide-react`, `Recharts`, `@radix-ui/react-tooltip`, `cmdk` (⌘K Command Palette), and `sonner`
 - **State:** Zustand (persisted to `localStorage` with quota guard & undo snapshots)
 - **Solver:** `highs` (WebAssembly MILP solver via `serverExternalPackages`)
-- **Testing & QA:** Vitest (`17` suites / `137` unit tests), Playwright (`8` E2E invariant & flow specs on `1440×900` & `390×844`), `tsx` walk-forward backtester
+- **Testing & QA:** Vitest (`18` suites / `145` unit tests), Playwright (`8` E2E invariant & flow specs on `1440×900` & `390×844`), `tsx` walk-forward backtester
 
 ## Local Development & Verification
 
@@ -83,7 +93,7 @@ Both snapshot workflows share `concurrency: fpl-horizon-data-commit` (`cancel-in
 npm install
 npm run dev                                                      # Start dev server at http://localhost:3000
 
-npm test                                                         # Vitest unit & HiGHS solver suite (17 files / 137 tests)
+npm test                                                         # Vitest unit & HiGHS solver suite (18 files / 145 tests)
 npm run typecheck                                                # TypeScript strict check
 npm run lint                                                     # ESLint (React 19 Compiler & Hooks rules)
 npm run build                                                    # Production build (Next.js Turbopack)
@@ -99,6 +109,7 @@ npm run backtest -- --noOdds                                     # xG-only A/B r
 1. Push the repository to GitHub (optionally add `THE_ODDS_API_KEY` under GitHub Repository **Secrets** for automated live odds collection).
 2. Import the repository into Vercel (auto-detected as **Next.js**).
 3. Leave Vercel environment variables empty and keep default build settings (`npm run build`).
+   - Optional: set `FPL_PROXY_BASE_URL` and `FPL_PROXY_SECRET` to route live FPL requests through a Cloudflare Worker relay (with automatic direct fallback on `429`/`5xx`).
    - `vercel.json` pins functions to `lhr1`.
    - `highs` WASM runtime is traced via `serverExternalPackages: ["highs"]`.
    - `data/snapshots/`, `data/form/`, `data/odds/`, and `data/fpl/` are traced via `outputFileTracingIncludes` in `next.config.ts`.
@@ -138,7 +149,7 @@ src/
 │   └── page.tsx
 ├── components/            # Pitch, List, Ticker, Captaincy, Template, Optimizer, LiveMatchdayView, SeasonReviewView, MiniLeagueView, PlayerCompareModal, ModelInfoModal, etc.
 ├── engine/                # rules, reconstruct, timeline, odds, projections, optimizer, backtest, signals, liveMatchday, seasonReview, rivalCompare
-│   └── __tests__/         # 17 Vitest suites (137 tests)
+│   └── __tests__/         # 18 Vitest suites (145 tests)
 ├── lib/                   # FPL proxy, form/odds snapshots, optimize cache, template sampler, planSummary, useBodyScrollLock, visual helpers
 ├── store/                 # Zustand planner store (undo snapshots, safe localStorage)
 └── types/                 # Strongly typed API & domain models
